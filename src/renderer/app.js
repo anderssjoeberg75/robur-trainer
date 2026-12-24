@@ -2,7 +2,8 @@ import {
   BUILT_IN_WORKOUTS,
   parseZwoWorkout,
   classifyPowerZone,
-  targetWattsAtBlockProgress,
+  computeLocalHrZones,
+  buildCustomWorkout,
 } from '../core/workout-parser.js';
 import { WorkoutSessionEngine } from '../core/session-engine.js';
 import {
@@ -39,18 +40,21 @@ const state = {
     maskedApiKey: '',
     useSimulator: false,
   },
-  hrZones: [
-    { zone: 1, name: 'Z1', min_bpm: 105, max_bpm: 125 },
-    { zone: 2, name: 'Z2', min_bpm: 126, max_bpm: 144 },
-    { zone: 3, name: 'Z3', min_bpm: 145, max_bpm: 159 },
-    { zone: 4, name: 'Z4', min_bpm: 160, max_bpm: 173 },
-    { zone: 5, name: 'Z5', min_bpm: 174, max_bpm: 186 },
-  ],
+  strava: {
+    connected: false,
+    clientId: '',
+    hasClientSecret: false,
+    athleteName: '',
+  },
+  hrZones: computeLocalHrZones(186, 55),
   readiness: {},
   plannedWorkouts: [],
-  customWorkouts: [],
-  selectedWorkout: BUILT_IN_WORKOUTS[0],
+  savedCustomWorkouts: [],
+  importedZwoWorkouts: [],
+  selectedWorkout: BUILT_IN_WORKOUTS[4] || BUILT_IN_WORKOUTS[0],
   previewWorkout: null,
+
+  builderDraftSteps: [],
 
   // Active session & hardware
   engine: null,
@@ -62,7 +66,6 @@ const state = {
   recentWatts: [],
   maxSessionHr: 0,
 
-  // Last completed ride for analysis & upload
   lastCompleted: null,
 };
 
@@ -106,7 +109,41 @@ function switchView(viewName) {
   if (viewName === 'cockpit') drawCockpitCanvas();
 }
 
-/* ---------- SVG Mini Chart for Cards & Modal ---------- */
+/* ---------- Integration & Standalone Banner Refresh ---------- */
+function refreshIntegrationBadges() {
+  const hasRobur = Boolean(state.settings.hasApiKey);
+  const hasStrava = Boolean(state.strava.connected);
+
+  $('hdr-ftp-val').textContent = `${state.settings.ftpWatts} W`;
+  $('badge-strava-hdr').classList.toggle('hidden', !hasStrava);
+  $('badge-strava-hdr').textContent = hasStrava
+    ? `● Strava (${state.strava.athleteName || 'Kopplad'})`
+    : '● Strava';
+  $('badge-robur-hdr').classList.toggle('hidden', !hasRobur);
+
+  $('btn-sync-robur').classList.toggle('hidden', !hasRobur);
+  $('robur-plan-section').classList.toggle('hidden', !hasRobur);
+
+  const activeModes = ['Fristående läge'];
+  if (hasStrava) activeModes.push(`Strava (${state.strava.athleteName || 'Kopplad'})`);
+  if (hasRobur) activeModes.push('RoburformaAI');
+  $('mode-status-label').textContent = activeModes.join('  •  ');
+
+  if (!hasRobur) {
+    $('banner-heading').textContent = 'Fristående Träningsbibliotek & Passbyggare';
+    $('robur-readiness-line').textContent = `Aktiv lokal profil: FTP ${state.settings.ftpWatts} W  •  Vikt ${state.settings.weightKg} kg  •  Maxpuls ${state.settings.maxHr} bpm (Z1–Z5 klara)${hasStrava ? '  •  Strava redo för uppladdning' : ''}`;
+  }
+
+  // Post-workout destination badges
+  $('an-strava-badge').textContent = hasStrava
+    ? `✓ Kopplad (${state.strava.athleteName || 'Strava'})`
+    : 'Klicka på knappen för att koppla Strava';
+  $('an-robur-badge').textContent = hasRobur
+    ? '✓ API-nyckel aktiv'
+    : 'Ej kopplad (valfritt)';
+}
+
+/* ---------- SVG Mini Chart ---------- */
 function buildWorkoutSvg(workout, height = 78, showFtpLine = false) {
   const total = Math.max(1, workout.totalDurationSec);
   const maxPct = 1.45;
@@ -148,7 +185,14 @@ function renderWorkoutCard(workout) {
   const card = document.createElement('article');
   card.className = 'workout-card';
   const glow = `${workout.primaryZoneColor}24`;
-  const dateTag = workout.scheduledDate ? `📅 ${workout.scheduledDate} • ` : '';
+  const prefixTag =
+    workout.source === 'custom'
+      ? '★ Eget pass • '
+      : workout.source === 'zwo'
+        ? 'ZWO • '
+        : workout.scheduledDate
+          ? `📅 ${workout.scheduledDate} • `
+          : '';
 
   card.innerHTML = `
     <div class="card-visual" style="background: linear-gradient(180deg, ${glow} 0%, transparent 90%);">
@@ -163,7 +207,7 @@ function renderWorkoutCard(workout) {
     <div class="card-footer">
       <div class="card-title">${workout.title}</div>
       <div class="card-substats">
-        <span>${dateTag}Load ~${workout.estimatedTss} TSS</span>
+        <span>${prefixTag}Load ~${workout.estimatedTss} TSS</span>
         <span>IF ${workout.estimatedIf}</span>
       </div>
     </div>
@@ -173,21 +217,27 @@ function renderWorkoutCard(workout) {
 }
 
 function renderLibraryViews() {
-  const planGrid = $('robur-plan-grid');
-  planGrid.innerHTML = '';
-  if (state.plannedWorkouts.length === 0) {
-    planGrid.innerHTML = `<div class="empty-plan-box">
-      Inga synkade cykelpass från <strong>app.roburformaai.app</strong> ännu. Klicka på <strong>"Hämta pass från RoburformaAI"</strong> (eller importera en <code>.zwo</code>-fil) för att ladda din plan!
-    </div>`;
-  } else {
-    state.plannedWorkouts.forEach((w) => planGrid.appendChild(renderWorkoutCard(w)));
+  if (state.settings.hasApiKey) {
+    const planGrid = $('robur-plan-grid');
+    planGrid.innerHTML = '';
+    if (state.plannedWorkouts.length === 0) {
+      planGrid.innerHTML = `<div class="empty-plan-box">
+        Inga kommande cykelpass hittades i 14-dagarsplanen just nu — klicka på <strong>"Synka RoburformaAI"</strong> eller välj ett pass ur biblioteket nedan.
+      </div>`;
+    } else {
+      state.plannedWorkouts.forEach((w) => planGrid.appendChild(renderWorkoutCard(w)));
+    }
   }
 
   const libGrid = $('library-grid');
   libGrid.innerHTML = '';
   const q = $('inp-search-workout').value.trim().toLowerCase();
   const zf = $('sel-zone-filter').value;
-  const allLib = [...state.customWorkouts, ...BUILT_IN_WORKOUTS];
+  const allLib = [
+    ...state.savedCustomWorkouts,
+    ...state.importedZwoWorkouts,
+    ...BUILT_IN_WORKOUTS,
+  ];
 
   allLib
     .filter((w) => {
@@ -198,7 +248,7 @@ function renderLibraryViews() {
     .forEach((w) => libGrid.appendChild(renderWorkoutCard(w)));
 }
 
-/* ---------- Workout Preview Modal ---------- */
+/* ---------- Workout Detail Modal ---------- */
 function openWorkoutDetailModal(workout) {
   state.previewWorkout = workout;
   const ftp = state.settings.ftpWatts;
@@ -208,9 +258,14 @@ function openWorkoutDetailModal(workout) {
   $('md-source-badge').textContent =
     workout.source === 'roburformaai'
       ? `Från RoburformaAI (${workout.scheduledDate || 'Planerad'})`
-      : workout.source === 'zwo'
-        ? 'Importerad .ZWO'
-        : 'Inbyggt passbibliotek';
+      : workout.source === 'custom'
+        ? 'Eget lokalt pass'
+        : workout.source === 'zwo'
+          ? 'Importerad .ZWO'
+          : 'Inbyggt passbibliotek';
+
+  $('btn-delete-custom').classList.toggle('hidden', workout.source !== 'custom');
+
   $('md-title').textContent = workout.title;
   $('md-desc').textContent = workout.description || 'Strukturerat cykelpass för trainer.';
 
@@ -245,7 +300,79 @@ function openWorkoutDetailModal(workout) {
   $('modal-workout-detail').classList.remove('hidden');
 }
 
-/* ---------- Live Cockpit Setup & 1 Hz Loop ---------- */
+/* ---------- Standalone Custom Workout Builder ---------- */
+function openWorkoutBuilderModal() {
+  state.builderDraftSteps = [
+    { kind: 'warmup', durationMin: 10, startPct: 50, endPct: 75 },
+    { kind: 'intervals', repeat: 4, onDurationMin: 5, onPct: 95, offDurationMin: 3, offPct: 55 },
+    { kind: 'cooldown', durationMin: 8, startPct: 65, endPct: 45 },
+  ];
+  $('bld-title').value = 'Mitt Intervallpass';
+  $('bld-desc').value = '';
+  renderBuilderSteps();
+  $('modal-builder').classList.remove('hidden');
+}
+
+function renderBuilderSteps() {
+  const wrap = $('bld-steps-list');
+  wrap.innerHTML = '';
+  state.builderDraftSteps.forEach((step, idx) => {
+    const row = document.createElement('div');
+    row.className = 'builder-step-row';
+
+    if (step.kind === 'intervals') {
+      row.innerHTML = `
+        <strong>Intervallset</strong>
+        <div class="builder-step-inputs">
+          Antal <input type="number" min="1" max="30" data-idx="${idx}" data-field="repeat" value="${step.repeat}" /> ×
+          Arbete (min) <input type="number" min="0.5" step="0.5" data-idx="${idx}" data-field="onDurationMin" value="${step.onDurationMin}" />
+          @ %FTP <input type="number" min="40" max="200" data-idx="${idx}" data-field="onPct" value="${step.onPct}" />
+          | Vila (min) <input type="number" min="0.5" step="0.5" data-idx="${idx}" data-field="offDurationMin" value="${step.offDurationMin}" />
+          @ %FTP <input type="number" min="35" max="100" data-idx="${idx}" data-field="offPct" value="${step.offPct}" />
+        </div>
+        <button class="btn btn-danger btn-sm" data-rm-step="${idx}" type="button">✕</button>
+      `;
+    } else if (step.kind === 'warmup' || step.kind === 'cooldown') {
+      const lbl = step.kind === 'warmup' ? 'Uppvärmning' : 'Nedvarvning';
+      row.innerHTML = `
+        <strong>${lbl}</strong>
+        <div class="builder-step-inputs">
+          Tid (min) <input type="number" min="1" max="60" data-idx="${idx}" data-field="durationMin" value="${step.durationMin}" />
+          Start %FTP <input type="number" min="35" max="120" data-idx="${idx}" data-field="startPct" value="${step.startPct}" />
+          → Slut %FTP <input type="number" min="35" max="120" data-idx="${idx}" data-field="endPct" value="${step.endPct}" />
+        </div>
+        <button class="btn btn-danger btn-sm" data-rm-step="${idx}" type="button">✕</button>
+      `;
+    } else {
+      row.innerHTML = `
+        <strong>Jämn effekt</strong>
+        <div class="builder-step-inputs">
+          Tid (min) <input type="number" min="1" max="180" data-idx="${idx}" data-field="durationMin" value="${step.durationMin}" />
+          @ %FTP <input type="number" min="40" max="160" data-idx="${idx}" data-field="startPct" value="${step.startPct}" />
+        </div>
+        <button class="btn btn-danger btn-sm" data-rm-step="${idx}" type="button">✕</button>
+      `;
+    }
+    wrap.appendChild(row);
+  });
+
+  wrap.querySelectorAll('input[data-idx]').forEach((inp) => {
+    inp.addEventListener('input', () => {
+      const i = Number(inp.dataset.idx);
+      const f = inp.dataset.field;
+      state.builderDraftSteps[i][f] = Number(inp.value);
+    });
+  });
+
+  wrap.querySelectorAll('[data-rm-step]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.builderDraftSteps.splice(Number(btn.dataset.rmStep), 1);
+      renderBuilderSteps();
+    });
+  });
+}
+
+/* ---------- Live Cockpit ---------- */
 function loadWorkoutIntoCockpit(workout, initialMode = 'erg') {
   stopTickLoop();
   state.selectedWorkout = workout;
@@ -287,9 +414,7 @@ async function applyTrainerSetpoint() {
   if (!state.engine) return;
   const st = state.engine.getState();
   if (st.controlMode === 'erg' && st.targetErgWatts != null) {
-    if (state.settings.useSimulator) {
-      state.simulator.setErgWatts(st.targetErgWatts);
-    }
+    if (state.settings.useSimulator) state.simulator.setErgWatts(st.targetErgWatts);
     if (state.bleStatus.trainerConnected) {
       await state.ble.setErgTargetWatts(st.targetErgWatts).catch(() => {});
     }
@@ -310,9 +435,8 @@ function startOrPauseSession() {
   const st = state.engine.getState();
 
   if (!state.bleStatus.trainerConnected && !state.settings.useSimulator) {
-    // Auto-enable simulator if no physical KICKR is paired yet so user sees immediate action, with helpful toast!
     setSimulatorEnabled(true);
-    showToast('Ingen Wahoo KICKR ansluten ännu — Simulatorläge aktiverades automatiskt (anslut KICKR i toppen när du vill!).');
+    showToast('Ingen Wahoo KICKR ansluten — Simulatorläge aktiverades automatiskt (anslut KICKR i toppen när du vill!).');
   }
 
   if (st.status === 'idle' || st.status === 'paused') {
@@ -332,7 +456,6 @@ function startTickLoop() {
   applyTrainerSetpoint();
   state.tickTimer = setInterval(async () => {
     if (!state.engine || state.engine.getState().status !== 'running') return;
-
     await applyTrainerSetpoint();
 
     let sampleInput;
@@ -342,7 +465,6 @@ function startTickLoop() {
         powerWatts: simOut.powerWatts,
         cadenceRpm: simOut.cadenceRpm,
         speedKmh: simOut.speedKmh,
-        // Use real BLE HR strap if connected, otherwise simulator HR!
         heartRateBpm: state.bleStatus.hrConnected
           ? state.liveSensor.heartRateBpm
           : simOut.heartRateBpm,
@@ -429,7 +551,6 @@ function refreshCockpitUi(latestSample = state.liveSensor) {
   $('ck-total-remaining').textContent = `/ -${fmtDurationClock(st.remainingSec)}`;
   $('ck-distance-km').textContent = (st.distanceMeters / 1000).toFixed(2);
 
-  // Upcoming block chips
   const strip = $('ck-upcoming-strip');
   strip.innerHTML = '';
   state.selectedWorkout.blocks
@@ -458,10 +579,8 @@ function drawCockpitCanvas() {
   const ftp = state.settings.ftpWatts;
   const maxWattsScale = Math.max(ftp * 1.45, 260);
   const totalSec = Math.max(1, workout.totalDurationSec);
-
   const yForWatts = (watts) => H - 18 - Math.min(H - 26, (watts / maxWattsScale) * (H - 30));
 
-  // 1. Draw planned workout blocks
   for (const b of workout.blocks) {
     const x1 = (b.startSec / totalSec) * W;
     const x2 = (b.endSec / totalSec) * W;
@@ -471,7 +590,6 @@ function drawCockpitCanvas() {
     ctx.fillStyle = `${b.zoneColor}55`;
     ctx.strokeStyle = b.zoneColor;
     ctx.lineWidth = 1.5;
-
     ctx.beginPath();
     ctx.moveTo(x1, H - 18);
     ctx.lineTo(x1, yForWatts(w1));
@@ -482,7 +600,6 @@ function drawCockpitCanvas() {
     ctx.stroke();
   }
 
-  // 2. Dashed FTP reference line
   const ftpY = yForWatts(ftp);
   ctx.save();
   ctx.strokeStyle = '#fbbf24';
@@ -497,10 +614,8 @@ function drawCockpitCanvas() {
   ctx.fillText(`FTP ${ftp} W`, W - 82, ftpY - 6);
   ctx.restore();
 
-  // 3. Plot live recorded telemetry traces (Watts + Heart Rate)
   const samples = state.engine ? state.engine.getSamples() : [];
   if (samples.length > 1) {
-    // Watts trace
     ctx.strokeStyle = '#ffffff';
     ctx.lineWidth = 2;
     ctx.beginPath();
@@ -512,7 +627,6 @@ function drawCockpitCanvas() {
     });
     ctx.stroke();
 
-    // HR trace (scaled 60..210 bpm)
     const hrSamples = samples.filter((s) => s.heartRateBpm);
     if (hrSamples.length > 1) {
       ctx.strokeStyle = '#ef4444';
@@ -529,7 +643,6 @@ function drawCockpitCanvas() {
     }
   }
 
-  // 4. Playhead line
   if (state.engine) {
     const el = state.engine.getState().elapsedSec;
     const px = (Math.min(totalSec, el) / totalSec) * W;
@@ -542,7 +655,7 @@ function drawCockpitCanvas() {
   }
 }
 
-/* ---------- Finish Ride, Analyze & Upload to RoburformaAI ---------- */
+/* ---------- Finish Ride, Standalone Analysis, Strava Upload & RoburformaAI Upload ---------- */
 async function finishAndAnalyzeSession() {
   stopTickLoop();
   if (!state.engine) return;
@@ -568,12 +681,12 @@ async function finishAndAnalyzeSession() {
   });
 
   state.lastCompleted = {
+    id: `ride-${Date.now()}`,
     workoutTitle: state.selectedWorkout.title,
     startedAtIso: state.engine.startedAtIso || new Date().toISOString(),
     summary,
     samples,
     coaching,
-    uploaded: false,
   };
 
   await window.roburDesktop.appendHistory({
@@ -620,7 +733,6 @@ function renderPostWorkoutAnalysis() {
     ul.appendChild(li);
   });
 
-  // HR Zones bar chart
   const hzWrap = $('an-hr-zones-bars');
   hzWrap.innerHTML = '';
   const totalHrSec = Math.max(1, summary.hrZoneSeconds.reduce((a, b) => a + b, 0));
@@ -637,7 +749,6 @@ function renderPostWorkoutAnalysis() {
     hzWrap.appendChild(row);
   });
 
-  // Block splits table
   const tbody = $('an-splits-tbody');
   tbody.innerHTML = '';
   summary.blockSplits.forEach((b) => {
@@ -653,22 +764,74 @@ function renderPostWorkoutAnalysis() {
     tbody.appendChild(tr);
   });
 
+  $('strava-result-box').classList.add('hidden');
+  $('btn-upload-strava').disabled = false;
+  $('btn-upload-strava').textContent = '🧡 Skicka pass till Strava';
+
   $('upload-result-box').classList.add('hidden');
   $('btn-upload-robur').disabled = false;
-  $('btn-upload-robur').textContent = '🚀 Skicka data till app.roburformaai.app';
+  $('btn-upload-robur').textContent = '🚀 Skicka till app.roburformaai.app';
+  refreshIntegrationBadges();
+}
+
+async function uploadLastRideToStrava() {
+  if (!state.lastCompleted) return;
+  if (!state.strava.connected) {
+    await openSettingsModal();
+    showToast('Koppla ditt Strava-konto under "2. Strava-koppling" först.', true);
+    return;
+  }
+
+  const btn = $('btn-upload-strava');
+  btn.disabled = true;
+  btn.textContent = '⏳ Laddar upp 1 Hz .TCX till Strava...';
+
+  try {
+    const tcxXml = exportSessionTcx(state.lastCompleted);
+    const s = state.lastCompleted.summary;
+    const userNote = $('inp-ride-notes').value.trim();
+    const autoSummary = `Kört i RoburTrainer (Wahoo KICKR) • NP ${s.normalizedPowerWatts} W • Snitt ${s.avgPowerWatts} W • TSS ${s.tss}${s.avgHrBpm ? ` • Snittpuls ${s.avgHrBpm} bpm` : ''}`;
+    const description = userNote ? `${userNote}\n\n${autoSummary}` : autoSummary;
+
+    const result = await window.roburDesktop.uploadStravaTcx({
+      tcxXml,
+      name: state.lastCompleted.workoutTitle,
+      description,
+      externalId: `${state.lastCompleted.id}.tcx`,
+    });
+
+    const box = $('strava-result-box');
+    box.classList.remove('hidden');
+    box.innerHTML = `
+      <strong>✓ Uppladdat till Strava!</strong><br/>
+      Aktiviteten är publicerad med komplett effekt- och pulsgraf.
+      <br/><a href="#" id="lnk-open-strava-activity">Öppna passet på Strava ↗</a>
+    `;
+    box.querySelector('#lnk-open-strava-activity')?.addEventListener('click', (e) => {
+      e.preventDefault();
+      window.roburDesktop.openExternal(result.activityUrl);
+    });
+
+    btn.textContent = '✓ Uppladdat till Strava';
+    showToast('Passet är uppladdat till Strava!');
+  } catch (err) {
+    btn.disabled = false;
+    btn.textContent = '🧡 Försök skicka till Strava igen';
+    showToast(err.message || 'Strava-uppladdningen misslyckades.', true);
+  }
 }
 
 async function uploadLastRideToRobur() {
   if (!state.lastCompleted) return;
   if (!state.settings.hasApiKey) {
-    $('modal-settings').classList.remove('hidden');
-    showToast('Ange din RoburformaAI API-nyckel (hck_...) med skrivbehörighet först.', true);
+    await openSettingsModal();
+    showToast('Ange en RoburformaAI API-nyckel (hck_...) om du vill synka dit.', true);
     return;
   }
 
   const btn = $('btn-upload-robur');
   btn.disabled = true;
-  btn.textContent = '⏳ Krypterar & skickar till app.roburformaai.app...';
+  btn.textContent = '⏳ Skickar till app.roburformaai.app...';
 
   try {
     const rpe = Number($('inp-rpe').value) || 7;
@@ -684,16 +847,20 @@ async function uploadLastRideToRobur() {
     const box = $('upload-result-box');
     box.classList.remove('hidden');
     box.innerHTML = `
-      <strong>✓ Passet är uppladdat till RoburformaAI!</strong><br/>
-      All effekt-, pulszon-, Pw:Hr- och intervalldata har sparats krypterat på ditt konto${res?.activity_id ? ` (ID: <code>${res.activity_id}</code>)` : ''}.
-      Klicka på <strong>"Öppna app.roburformaai.app ↗"</strong> uppe till höger för att köra AI-coachens djupanalys direkt mot din träningsplan!
+      <strong>✓ Synkat till RoburformaAI!</strong>${res?.activity_id ? ` (ID: <code>${res.activity_id}</code>)` : ''}<br/>
+      <a href="#" id="lnk-open-robur-after" style="color:#6ee7b7;font-weight:700;">Öppna AI-analys i app.roburformaai.app ↗</a>
     `;
+    box.querySelector('#lnk-open-robur-after')?.addEventListener('click', (e) => {
+      e.preventDefault();
+      window.roburDesktop.openExternal('https://app.roburformaai.app');
+    });
+
     btn.textContent = '✓ Skickat till RoburformaAI';
     showToast('Passet har skickats till app.roburformaai.app!');
   } catch (err) {
     btn.disabled = false;
     btn.textContent = '🚀 Försök skicka igen';
-    showToast(err.message || 'Uppladdning misslyckades.', true);
+    showToast(err.message || 'Uppladdning till RoburformaAI misslyckades.', true);
   }
 }
 
@@ -702,7 +869,7 @@ async function renderHistoryList() {
   const wrap = $('history-list');
   wrap.innerHTML = '';
   if (!list || list.length === 0) {
-    wrap.innerHTML = `<div class="empty-plan-box">Inga sparade pass ännu.</div>`;
+    wrap.innerHTML = `<div class="empty-plan-box">Inga sparade pass på denna dator ännu.</div>`;
     return;
   }
   list.forEach((item) => {
@@ -721,17 +888,49 @@ async function renderHistoryList() {
   });
 }
 
-/* ---------- RoburformaAI Sync & Settings ---------- */
+/* ---------- Settings, Strava OAuth & Optional RoburformaAI Sync ---------- */
+async function openSettingsModal() {
+  const [s, st] = await Promise.all([
+    window.roburDesktop.loadSettings(),
+    window.roburDesktop.getStravaStatus(),
+  ]);
+  state.settings = { ...state.settings, ...s };
+  state.strava = st;
+
+  $('set-ftp').value = s.ftpWatts;
+  $('set-weight').value = s.weightKg;
+  $('set-maxhr').value = s.maxHr;
+  $('set-resthr').value = s.restingHr;
+
+  $('set-strava-cid').value = st.clientId || '';
+  $('set-strava-secret').value = '';
+  $('set-strava-secret').placeholder = st.hasClientSecret
+    ? '•••••••• (sparad krypterat — lämna tomt för att behålla)'
+    : 'Klistra in Client Secret...';
+  $('set-strava-status').textContent = st.connected
+    ? `✓ Kopplad som ${st.athleteName || 'Strava-atlet'}`
+    : 'Ej kopplad';
+  $('btn-disconnect-strava').classList.toggle('hidden', !st.connected);
+
+  $('set-api-key').value = '';
+  $('set-key-hint').textContent = s.hasApiKey
+    ? `Sparad krypterad nyckel: ${s.maskedApiKey}`
+    : 'Ingen nyckel sparad — appen kör helt fristående.';
+  $('set-robur-status').textContent = s.hasApiKey ? '✓ Kopplad' : 'Fristående';
+  $('btn-disconnect-robur').classList.toggle('hidden', !s.hasApiKey);
+
+  $('modal-settings').classList.remove('hidden');
+}
+
 async function syncWithRoburForma() {
   if (!state.settings.hasApiKey) {
-    $('modal-settings').classList.remove('hidden');
-    showToast('Lägg in din personliga hck_... API-nyckel från app.roburformaai.app först.', true);
+    await openSettingsModal();
     return;
   }
 
   const btn = $('btn-sync-robur');
   btn.disabled = true;
-  btn.textContent = '⏳ Synkar mot RoburformaAI...';
+  btn.textContent = '⏳ Synkar...';
 
   try {
     const status = await window.roburDesktop.checkRoburStatus();
@@ -746,29 +945,26 @@ async function syncWithRoburForma() {
     state.plannedWorkouts = bundle.plannedWorkouts;
 
     state.simulator.updateAthlete(bundle.athlete);
-    $('hdr-ftp-val').textContent = `${bundle.athlete.ftpWatts} W`;
 
-    $('robur-sync-dot').className = 'status-dot online';
-    const scopeNote = status.hasWriteScope
-      ? 'Läs + Skriv aktivt'
-      : 'OBS: Endast läsbehörighet (aktivera write för att ladda upp pass!)';
-    $('robur-sync-status').textContent = `Ansluten till app.roburformaai.app (${scopeNote})`;
-
-    const rParts = [`FTP ${bundle.athlete.ftpWatts} W`, `Maxpuls ${bundle.athlete.maxHr} bpm`];
+    const scopeNote = status.hasWriteScope ? 'Läs + Skriv' : 'Endast läs';
+    $('banner-heading').textContent = 'Din träningsplan & dagsform';
+    const rParts = [
+      `RoburformaAI (${scopeNote})`,
+      `FTP ${bundle.athlete.ftpWatts} W`,
+      `Maxpuls ${bundle.athlete.maxHr} bpm`,
+    ];
     if (bundle.readiness.hrv) rParts.push(`HRV ${bundle.readiness.hrv} ms`);
     if (bundle.readiness.bodyBattery) rParts.push(`Body Battery ${bundle.readiness.bodyBattery}`);
-    if (bundle.readiness.sleepHours) rParts.push(`Sömn ${bundle.readiness.sleepHours} h`);
-    if (bundle.athlete.primaryGoal) rParts.push(`Mål: ${bundle.athlete.primaryGoal}`);
     $('robur-readiness-line').textContent = rParts.join('  •  ');
 
+    refreshIntegrationBadges();
     renderLibraryViews();
-    showToast(`Synk klar! Hämtade ${bundle.plannedWorkouts.length} planerade pass och dina pulszoner.`);
+    showToast(`Synk klar! Hämtade ${bundle.plannedWorkouts.length} planerade pass från RoburformaAI.`);
   } catch (err) {
-    $('robur-sync-dot').className = 'status-dot offline';
     showToast(err.message || 'Kunde inte synka med RoburformaAI.', true);
   } finally {
     btn.disabled = false;
-    btn.textContent = '🔄 Hämta pass från RoburformaAI';
+    btn.textContent = '🔄 Synka RoburformaAI';
   }
 }
 
@@ -779,7 +975,7 @@ function setSimulatorEnabled(enabled) {
   window.roburDesktop.saveSettings({ useSimulator: state.settings.useSimulator });
 }
 
-/* ---------- Bluetooth Hardware Pairing UI ---------- */
+/* ---------- Bluetooth Setup ---------- */
 function setupBluetoothManager() {
   state.ble = new BleHardwareManager({
     onTelemetry: (t) => {
@@ -821,26 +1017,32 @@ function setupBluetoothManager() {
   });
 }
 
-/* ---------- Event Listeners & Init ---------- */
+/* ---------- Init & Event Wiring ---------- */
 async function initApp() {
   setupBluetoothManager();
 
-  const saved = await window.roburDesktop.loadSettings();
-  state.settings = { ...state.settings, ...saved };
-  state.simulator.updateAthlete(state.settings);
-  $('hdr-ftp-val').textContent = `${state.settings.ftpWatts} W`;
-  setSimulatorEnabled(state.settings.useSimulator);
+  const [savedSettings, stravaStatus, savedCustom] = await Promise.all([
+    window.roburDesktop.loadSettings(),
+    window.roburDesktop.getStravaStatus(),
+    window.roburDesktop.listCustomWorkouts(),
+  ]);
 
-  // Navigation tabs
+  state.settings = { ...state.settings, ...savedSettings };
+  state.strava = stravaStatus;
+  state.savedCustomWorkouts = savedCustom || [];
+  state.hrZones = computeLocalHrZones(state.settings.maxHr, state.settings.restingHr);
+  state.simulator.updateAthlete(state.settings);
+  setSimulatorEnabled(state.settings.useSimulator);
+  refreshIntegrationBadges();
+
   document.querySelectorAll('.nav-tab').forEach((btn) => {
     btn.addEventListener('click', () => switchView(btn.dataset.view));
   });
 
-  // Search & filter
   $('inp-search-workout').addEventListener('input', renderLibraryViews);
   $('sel-zone-filter').addEventListener('change', renderLibraryViews);
 
-  // Bluetooth connection buttons
+  // BLE Hardware Buttons
   $('btn-connect-trainer').addEventListener('click', async () => {
     $('ble-picker-title').textContent = 'Välj din Wahoo KICKR';
     $('ble-device-list').innerHTML = `<div class="ble-scanning-placeholder">📡 Söker efter Wahoo KICKR (FTMS / Cycling Power)...</div>`;
@@ -866,7 +1068,7 @@ async function initApp() {
       const info = await state.ble.connectHeartRate();
       $('modal-ble-picker').classList.add('hidden');
       showToast(`Pulsmätare ansluten: ${info.name}!`);
-    } catch (err) {
+    } catch {
       $('modal-ble-picker').classList.add('hidden');
     }
   });
@@ -880,61 +1082,153 @@ async function initApp() {
     setSimulatorEnabled(!state.settings.useSimulator);
   });
 
-  // Settings Modal
-  $('btn-open-settings').addEventListener('click', async () => {
-    const s = await window.roburDesktop.loadSettings();
-    $('set-api-key').value = '';
-    $('set-key-hint').textContent = s.hasApiKey
-      ? `Sparad krypterad nyckel: ${s.maskedApiKey} (lämna tomt för att behålla)`
-      : 'Ingen API-nyckel sparad ännu.';
-    $('set-ftp').value = s.ftpWatts;
-    $('set-weight').value = s.weightKg;
-    $('set-maxhr').value = s.maxHr;
-    $('set-resthr').value = s.restingHr;
-    $('modal-settings').classList.remove('hidden');
-  });
-
+  // Settings & Integrations
+  $('btn-open-settings').addEventListener('click', openSettingsModal);
+  $('btn-quick-integrations').addEventListener('click', openSettingsModal);
   $('btn-close-settings').addEventListener('click', () => {
     $('modal-settings').classList.add('hidden');
   });
+  $('lnk-strava-api').addEventListener('click', (e) => {
+    e.preventDefault();
+    window.roburDesktop.openExternal('https://www.strava.com/settings/api');
+  });
 
-  $('btn-test-and-save-settings').addEventListener('click', async () => {
-    const newKey = $('set-api-key').value.trim();
+  $('btn-save-profile-only').addEventListener('click', async () => {
     const partial = {
       ftpWatts: Number($('set-ftp').value) || 200,
       weightKg: Number($('set-weight').value) || 78,
       maxHr: Number($('set-maxhr').value) || 186,
       restingHr: Number($('set-resthr').value) || 55,
     };
-    if (newKey) partial.apiKey = newKey;
-
     const updated = await window.roburDesktop.saveSettings(partial);
     state.settings = { ...state.settings, ...updated };
+    state.hrZones = computeLocalHrZones(state.settings.maxHr, state.settings.restingHr);
     state.simulator.updateAthlete(state.settings);
-    $('hdr-ftp-val').textContent = `${state.settings.ftpWatts} W`;
-    $('modal-settings').classList.add('hidden');
+    refreshIntegrationBadges();
+    renderLibraryViews();
+    showToast('Fristående atletprofil & lokala pulszoner (Z1–Z5) sparade!');
+  });
 
-    if (state.settings.hasApiKey) {
-      await syncWithRoburForma();
-    } else {
-      showToast('Atletinställningar sparade lokalt.');
+  $('btn-connect-strava-oauth').addEventListener('click', async () => {
+    const btn = $('btn-connect-strava-oauth');
+    btn.disabled = true;
+    btn.textContent = '⏳ Väntar på godkännande i webbläsaren...';
+    try {
+      const st = await window.roburDesktop.connectStravaOAuth({
+        clientId: $('set-strava-cid').value.trim(),
+        clientSecret: $('set-strava-secret').value.trim(),
+      });
+      state.strava = st;
+      refreshIntegrationBadges();
+      await openSettingsModal();
+      showToast(`Strava är nu kopplat (${st.athleteName})!`);
+    } catch (err) {
+      showToast(err.message || 'Strava-kopplingen misslyckades.', true);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = '🧡 Koppla med Strava i webbläsaren (OAuth2)';
     }
   });
 
-  // Sync & ZWO import
+  $('btn-disconnect-strava').addEventListener('click', async () => {
+    state.strava = await window.roburDesktop.disconnectStrava();
+    refreshIntegrationBadges();
+    await openSettingsModal();
+    showToast('Strava har kopplats från.');
+  });
+
+  $('btn-test-and-save-robur').addEventListener('click', async () => {
+    const newKey = $('set-api-key').value.trim();
+    if (!newKey && !state.settings.hasApiKey) {
+      showToast('Klistra in en hck_...-nyckel först.', true);
+      return;
+    }
+    if (newKey) {
+      const updated = await window.roburDesktop.saveSettings({ apiKey: newKey });
+      state.settings = { ...state.settings, ...updated };
+    }
+    $('modal-settings').classList.add('hidden');
+    refreshIntegrationBadges();
+    await syncWithRoburForma();
+  });
+
+  $('btn-disconnect-robur').addEventListener('click', async () => {
+    const updated = await window.roburDesktop.saveSettings({ clearApiKey: true });
+    state.settings = { ...state.settings, ...updated };
+    state.plannedWorkouts = [];
+    state.hrZones = computeLocalHrZones(state.settings.maxHr, state.settings.restingHr);
+    refreshIntegrationBadges();
+    renderLibraryViews();
+    await openSettingsModal();
+    showToast('RoburformaAI bortkopplat — appen kör nu helt fristående.');
+  });
+
+  // Standalone Workout Builder
+  $('btn-open-builder').addEventListener('click', openWorkoutBuilderModal);
+  $('btn-close-builder').addEventListener('click', () => {
+    $('modal-builder').classList.add('hidden');
+  });
+
+  document.querySelectorAll('[data-add-step]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const kind = btn.dataset.addStep;
+      if (kind === 'intervals') {
+        state.builderDraftSteps.push({
+          kind: 'intervals',
+          repeat: 4,
+          onDurationMin: 4,
+          onPct: 105,
+          offDurationMin: 2,
+          offPct: 55,
+        });
+      } else if (kind === 'warmup') {
+        state.builderDraftSteps.push({ kind: 'warmup', durationMin: 10, startPct: 50, endPct: 75 });
+      } else if (kind === 'cooldown') {
+        state.builderDraftSteps.push({ kind: 'cooldown', durationMin: 8, startPct: 65, endPct: 45 });
+      } else {
+        state.builderDraftSteps.push({ kind: 'steady', durationMin: 15, startPct: 80 });
+      }
+      renderBuilderSteps();
+    });
+  });
+
+  $('btn-save-built-workout').addEventListener('click', async () => {
+    const wo = buildCustomWorkout({
+      title: $('bld-title').value.trim() || 'Eget pass',
+      description: $('bld-desc').value.trim(),
+      steps: state.builderDraftSteps,
+    });
+    state.savedCustomWorkouts = await window.roburDesktop.saveCustomWorkout(wo);
+    $('modal-builder').classList.add('hidden');
+    renderLibraryViews();
+    openWorkoutDetailModal(wo);
+    showToast(`Sparade "${wo.title}" i ditt lokala bibliotek!`);
+  });
+
+  $('btn-delete-custom').addEventListener('click', async () => {
+    if (!state.previewWorkout || state.previewWorkout.source !== 'custom') return;
+    state.savedCustomWorkouts = await window.roburDesktop.deleteCustomWorkout(
+      state.previewWorkout.id
+    );
+    $('modal-workout-detail').classList.add('hidden');
+    renderLibraryViews();
+    showToast('Tog bort det egna passet.');
+  });
+
+  // Sync & ZWO Import
   $('btn-sync-robur').addEventListener('click', syncWithRoburForma);
 
   $('btn-import-zwo').addEventListener('click', async () => {
     const file = await window.roburDesktop.importZwoFile();
     if (!file) return;
     const wo = parseZwoWorkout(file.content);
-    state.customWorkouts.unshift(wo);
+    state.importedZwoWorkouts.unshift(wo);
     renderLibraryViews();
     openWorkoutDetailModal(wo);
     showToast(`Importerade "${wo.title}" från ${file.fileName}`);
   });
 
-  // Workout preview modal actions
+  // Workout preview modal
   $('btn-close-detail').addEventListener('click', () => {
     $('modal-workout-detail').classList.add('hidden');
   });
@@ -1004,6 +1298,7 @@ async function initApp() {
     $('lbl-rpe-val').textContent = RPE_LABELS[v] || String(v);
   });
 
+  $('btn-upload-strava').addEventListener('click', uploadLastRideToStrava);
   $('btn-upload-robur').addEventListener('click', uploadLastRideToRobur);
 
   $('btn-export-tcx').addEventListener('click', async () => {
@@ -1020,16 +1315,13 @@ async function initApp() {
     if (res?.saved) showToast(`Sparade .TCX-fil: ${res.filePath}`);
   });
 
-  $('btn-open-robur-web').addEventListener('click', () => {
-    window.roburDesktop.openExternal('https://app.roburformaai.app');
-  });
-
   // Keyboard shortcuts
   window.addEventListener('keydown', (e) => {
     if (['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName)) return;
     if (e.key === 'Escape') {
       $('modal-workout-detail').classList.add('hidden');
       $('modal-settings').classList.add('hidden');
+      $('modal-builder').classList.add('hidden');
       $('modal-ble-picker').classList.add('hidden');
       window.roburDesktop.cancelBleSelection();
     } else if ($('view-cockpit').classList.contains('active')) {
@@ -1055,7 +1347,7 @@ async function initApp() {
   });
 
   renderLibraryViews();
-  loadWorkoutIntoCockpit(BUILT_IN_WORKOUTS[0], 'erg');
+  loadWorkoutIntoCockpit(state.selectedWorkout, 'erg');
   switchView('library');
   await renderHistoryList();
 

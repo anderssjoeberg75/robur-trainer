@@ -333,7 +333,7 @@ export function generatePostWorkoutCoaching({ summary, readiness = {} }) {
     );
   } else {
     insights.push(
-      `Nästa steg: Passet har skickats med full effekt-, pulszon- och intervalltelemetri till app.roburformaai.app för AI-analys.`
+      `Passet är sparat lokalt med full 1 Hz effekt-, puls- och intervalldata — redo att exporteras som .TCX eller skickas till Strava och/eller RoburformaAI.`
     );
   }
 

@@ -21,6 +21,113 @@ export function classifyPowerZone(pctFtp) {
   return POWER_ZONES[POWER_ZONES.length - 1];
 }
 
+export function computeLocalHrZones(maxHr = 186, restingHr = 55) {
+  const max = Math.max(110, Number(maxHr) || 186);
+  const rest = Math.max(30, Math.min(max - 40, Number(restingHr) || 55));
+  const reserve = max - rest;
+  const bounds = [
+    [0.50, 0.60],
+    [0.60, 0.70],
+    [0.70, 0.80],
+    [0.80, 0.90],
+    [0.90, 1.00],
+  ];
+  return bounds.map(([lo, hi], idx) => ({
+    zone: idx + 1,
+    name: `Z${idx + 1}`,
+    min_bpm: Math.round(rest + reserve * lo),
+    max_bpm: Math.round(rest + reserve * hi),
+  }));
+}
+
+export function buildCustomWorkout({
+  id,
+  title = 'Eget cykelpass',
+  description = '',
+  steps = [],
+} = {}) {
+  const rawBlocks = [];
+  for (const s of steps) {
+    const kind = String(s.kind || 'steady').toLowerCase();
+    if (kind === 'intervals') {
+      const repeat = Math.max(1, Math.round(Number(s.repeat) || 3));
+      const onSec = Math.max(10, Math.round(Number(s.onDurationSec ?? (s.onDurationMin || 3) * 60)));
+      const offSec = Math.max(10, Math.round(Number(s.offDurationSec ?? (s.offDurationMin || 2) * 60)));
+      const onPct = (Number(s.onPct) || 100) / 100;
+      const offPct = (Number(s.offPct) || 55) / 100;
+      for (let r = 1; r <= repeat; r++) {
+        rawBlocks.push({
+          type: 'interval_on',
+          label: s.label ? `${s.label} ${r}/${repeat}` : `Intervall ${r}/${repeat}`,
+          durationSec: onSec,
+          powerStartPct: onPct,
+          powerEndPct: onPct,
+          groupTag: `${repeat}x`,
+        });
+        rawBlocks.push({
+          type: 'interval_off',
+          label: `Återhämtning ${r}/${repeat}`,
+          durationSec: offSec,
+          powerStartPct: offPct,
+          powerEndPct: offPct,
+          groupTag: `${repeat}x`,
+        });
+      }
+    } else if (kind === 'warmup' || kind === 'cooldown' || kind === 'ramp') {
+      const durSec = Math.max(
+        30,
+        Math.round(Number(s.durationSec ?? (s.durationMin || 10) * 60))
+      );
+      const p1 = (Number(s.startPct) || (kind === 'cooldown' ? 65 : 50)) / 100;
+      const p2 = (Number(s.endPct) || (kind === 'cooldown' ? 45 : 75)) / 100;
+      rawBlocks.push({
+        type: kind,
+        label:
+          s.label ||
+          (kind === 'warmup' ? 'Uppvärmning' : kind === 'cooldown' ? 'Nedvarvning' : 'Ramp'),
+        durationSec: durSec,
+        powerStartPct: p1,
+        powerEndPct: p2,
+        isRamp: true,
+      });
+    } else if (kind === 'freeride') {
+      const durSec = Math.max(60, Math.round(Number(s.durationSec ?? (s.durationMin || 30) * 60)));
+      rawBlocks.push({
+        type: 'freeride',
+        label: s.label || 'Fri körning',
+        durationSec: durSec,
+        powerStartPct: 0.65,
+        powerEndPct: 0.65,
+        freeRide: true,
+      });
+    } else {
+      const durSec = Math.max(
+        30,
+        Math.round(Number(s.durationSec ?? (s.durationMin || 15) * 60))
+      );
+      const pct = (Number(s.startPct ?? s.pct) || 70) / 100;
+      rawBlocks.push({
+        type: 'steady',
+        label: s.label || classifyPowerZone(pct).svLabel,
+        durationSec: durSec,
+        powerStartPct: pct,
+        powerEndPct: pct,
+      });
+    }
+  }
+
+  return finalizeWorkout({
+    id,
+    title,
+    description,
+    source: 'custom',
+    rawBlocks:
+      rawBlocks.length > 0
+        ? rawBlocks
+        : [{ type: 'steady', label: 'Distans', durationSec: 1800, powerStartPct: 0.7 }],
+  });
+}
+
 export function targetWattsAtBlockProgress(block, progress0to1, ftpWatts = 200) {
   if (!block || block.freeRide) return null;
   const clamped = Math.max(0, Math.min(1, Number(progress0to1) || 0));
@@ -97,10 +204,12 @@ export function finalizeWorkout({
       ? Math.round(((totalDurationSec * estimatedIf * estimatedIf) / 3600) * 100)
       : 0;
 
-  // Determine primary badge(s) based on work blocks (excluding warmup/cooldown/recovery)
+  // Determine primary badge(s) based on work blocks (excluding warmup/cooldown/interval rest)
+  const hasIntervalOn = blocks.some((b) => b.type === 'interval_on');
   const zoneDurations = {};
   for (const b of blocks) {
     if (b.type === 'warmup' || b.type === 'cooldown') continue;
+    if (hasIntervalOn && (b.type === 'interval_off' || b.zoneId === 'RECOVERY')) continue;
     zoneDurations[b.zoneId] = (zoneDurations[b.zoneId] || 0) + b.durationSec;
   }
   const sortedZones = Object.entries(zoneDurations).sort((a, b) => b[1] - a[1]);
@@ -442,6 +551,56 @@ export function normalizeRoburPlannedWorkout(planItem, fallbackFtp = 200) {
 
 export const BUILT_IN_WORKOUTS = [
   finalizeWorkout({
+    id: 'builtin-recovery-spin',
+    title: 'Recovery Spin (30 min)',
+    description: 'Lätt återhämtningspass i 45–52% FTP för genomblödning och pigga ben.',
+    source: 'library',
+    rawBlocks: [
+      { type: 'warmup', label: 'Mjuk inledning', durationSec: 300, powerStartPct: 0.42, powerEndPct: 0.50, isRamp: true },
+      { type: 'steady', label: 'Aktiv återhämtning', durationSec: 1200, powerStartPct: 0.50, powerEndPct: 0.50 },
+      { type: 'cooldown', label: 'Utvarvning', durationSec: 300, powerStartPct: 0.50, powerEndPct: 0.42, isRamp: true },
+    ],
+  }),
+  finalizeWorkout({
+    id: 'builtin-z2-endurance',
+    title: 'Zon 2 Aerob Bas (60 min)',
+    description: 'Jämn distanskörning i 68–72% FTP med fokus på låg pulsdrift (Pw:Hr).',
+    source: 'library',
+    rawBlocks: [
+      { type: 'warmup', label: 'Mjuk start', durationSec: 480, powerStartPct: 0.50, powerEndPct: 0.68, isRamp: true },
+      { type: 'steady', label: 'Zon 2 Distans', durationSec: 2760, powerStartPct: 0.70, powerEndPct: 0.70 },
+      { type: 'cooldown', label: 'Nedvarvning', durationSec: 360, powerStartPct: 0.65, powerEndPct: 0.48, isRamp: true },
+    ],
+  }),
+  finalizeWorkout({
+    id: 'builtin-steady-miles-90',
+    title: 'Steady Miles Distans (90 min)',
+    description: 'Uthållighetspass med lätta kadens-/effektvågor i Z2 (66–74% FTP).',
+    source: 'library',
+    rawBlocks: [
+      { type: 'warmup', label: 'Uppvärmning', durationSec: 600, powerStartPct: 0.48, powerEndPct: 0.68, isRamp: true },
+      { type: 'steady', label: 'Distansblock 1', durationSec: 1400, powerStartPct: 0.68, powerEndPct: 0.68 },
+      { type: 'steady', label: 'Övre Z2', durationSec: 1400, powerStartPct: 0.73, powerEndPct: 0.73 },
+      { type: 'steady', label: 'Distansblock 2', durationSec: 1400, powerStartPct: 0.69, powerEndPct: 0.69 },
+      { type: 'cooldown', label: 'Nedvarvning', durationSec: 600, powerStartPct: 0.66, powerEndPct: 0.46, isRamp: true },
+    ],
+  }),
+  finalizeWorkout({
+    id: 'builtin-tempo-waves',
+    title: 'Tempo Waves 3×12',
+    description: '3×12 min i Z3 Tempo (82% FTP) med 4 min lugn Z1/Z2-vila.',
+    source: 'library',
+    rawBlocks: [
+      { type: 'warmup', label: 'Uppvärmning', durationSec: 600, powerStartPct: 0.48, powerEndPct: 0.75, isRamp: true },
+      { type: 'interval_on', label: 'Tempo 1/3', durationSec: 720, powerStartPct: 0.82, powerEndPct: 0.82, groupTag: '3x' },
+      { type: 'interval_off', label: 'Vila 1/2', durationSec: 240, powerStartPct: 0.55, powerEndPct: 0.55, groupTag: '3x' },
+      { type: 'interval_on', label: 'Tempo 2/3', durationSec: 720, powerStartPct: 0.82, powerEndPct: 0.82, groupTag: '3x' },
+      { type: 'interval_off', label: 'Vila 2/2', durationSec: 240, powerStartPct: 0.55, powerEndPct: 0.55, groupTag: '3x' },
+      { type: 'interval_on', label: 'Tempo 3/3', durationSec: 720, powerStartPct: 0.82, powerEndPct: 0.82, groupTag: '3x' },
+      { type: 'cooldown', label: 'Nedvarvning', durationSec: 360, powerStartPct: 0.65, powerEndPct: 0.45, isRamp: true },
+    ],
+  }),
+  finalizeWorkout({
     id: 'builtin-sweetspot-3x15',
     title: 'Sweet Start 3×15',
     description: '3×15 min @ 88% FTP med 4 min lugn trampning mellan blocken.',
@@ -456,22 +615,32 @@ export const BUILT_IN_WORKOUTS = [
       { type: 'cooldown', label: 'Nedvarvning', durationSec: 420, powerStartPct: 0.65, powerEndPct: 0.45, isRamp: true },
     ],
   }),
-  parseZwoWorkout(
-    `<workout_file>
-      <name>Rønnestad 30/15 Starter</name>
-      <description>3 set av 10×30s @ 120% FTP / 15s @ 50% FTP. Hög tid i VO2max.</description>
-      <workout>
-        <Warmup Duration="600" PowerLow="0.45" PowerHigh="0.75" />
-        <IntervalsT Repeat="10" OnDuration="30" OffDuration="15" OnPower="1.20" OffPower="0.50" />
-        <SteadyState Duration="180" Power="0.50" />
-        <IntervalsT Repeat="10" OnDuration="30" OffDuration="15" OnPower="1.20" OffPower="0.50" />
-        <SteadyState Duration="180" Power="0.50" />
-        <IntervalsT Repeat="10" OnDuration="30" OffDuration="15" OnPower="1.20" OffPower="0.50" />
-        <Cooldown Duration="420" PowerLow="0.65" PowerHigh="0.45" />
-      </workout>
-    </workout_file>`,
-    { id: 'builtin-ronnestad', source: 'library' }
-  ),
+  finalizeWorkout({
+    id: 'builtin-sweetspot-2x20',
+    title: 'Big Twenties 2×20 Sweet Spot',
+    description: 'Klassikern 2×20 min @ 91% FTP för stark tröskeluthållighet.',
+    source: 'library',
+    rawBlocks: [
+      { type: 'warmup', label: 'Uppvärmning', durationSec: 600, powerStartPct: 0.48, powerEndPct: 0.76, isRamp: true },
+      { type: 'interval_on', label: 'Sweet Spot 1/2', durationSec: 1200, powerStartPct: 0.91, powerEndPct: 0.91, groupTag: '2x' },
+      { type: 'interval_off', label: 'Vila', durationSec: 300, powerStartPct: 0.52, powerEndPct: 0.52, groupTag: '2x' },
+      { type: 'interval_on', label: 'Sweet Spot 2/2', durationSec: 1200, powerStartPct: 0.91, powerEndPct: 0.91, groupTag: '2x' },
+      { type: 'cooldown', label: 'Nedvarvning', durationSec: 420, powerStartPct: 0.65, powerEndPct: 0.45, isRamp: true },
+    ],
+  }),
+  finalizeWorkout({
+    id: 'builtin-twin-fifteens',
+    title: 'Twin Fifteens 2×15 Tröskel',
+    description: '2×15 min @ 99% FTP med 6 min återhämtning. Ren FTP-byggare.',
+    source: 'library',
+    rawBlocks: [
+      { type: 'warmup', label: 'Uppvärmning', durationSec: 600, powerStartPct: 0.48, powerEndPct: 0.78, isRamp: true },
+      { type: 'interval_on', label: 'Tröskel 1/2', durationSec: 900, powerStartPct: 0.99, powerEndPct: 0.99, groupTag: '2x' },
+      { type: 'interval_off', label: 'Återhämtning', durationSec: 360, powerStartPct: 0.52, powerEndPct: 0.52, groupTag: '2x' },
+      { type: 'interval_on', label: 'Tröskel 2/2', durationSec: 900, powerStartPct: 0.99, powerEndPct: 0.99, groupTag: '2x' },
+      { type: 'cooldown', label: 'Nedvarvning', durationSec: 540, powerStartPct: 0.65, powerEndPct: 0.45, isRamp: true },
+    ],
+  }),
   finalizeWorkout({
     id: 'builtin-over-under',
     title: 'Over & Under Tröskel',
@@ -491,17 +660,46 @@ export const BUILT_IN_WORKOUTS = [
       { type: 'cooldown', label: 'Nedvarvning', durationSec: 420, powerStartPct: 0.65, powerEndPct: 0.45, isRamp: true },
     ],
   }),
-  finalizeWorkout({
-    id: 'builtin-z2-endurance',
-    title: 'Zon 2 Aerob Bas (60 min)',
-    description: 'Jämn distanskörning i 68–72% FTP med fokus på låg pulsdrift (Pw:Hr).',
-    source: 'library',
-    rawBlocks: [
-      { type: 'warmup', label: 'Mjuk start', durationSec: 480, powerStartPct: 0.50, powerEndPct: 0.68, isRamp: true },
-      { type: 'steady', label: 'Zon 2 Distans', durationSec: 2760, powerStartPct: 0.70, powerEndPct: 0.70 },
-      { type: 'cooldown', label: 'Nedvarvning', durationSec: 360, powerStartPct: 0.65, powerEndPct: 0.48, isRamp: true },
-    ],
-  }),
+  parseZwoWorkout(
+    `<workout_file>
+      <name>Rønnestad 30/15 Starter</name>
+      <description>3 set av 10×30s @ 120% FTP / 15s @ 50% FTP. Hög tid i VO2max.</description>
+      <workout>
+        <Warmup Duration="600" PowerLow="0.45" PowerHigh="0.75" />
+        <IntervalsT Repeat="10" OnDuration="30" OffDuration="15" OnPower="1.20" OffPower="0.50" />
+        <SteadyState Duration="180" Power="0.50" />
+        <IntervalsT Repeat="10" OnDuration="30" OffDuration="15" OnPower="1.20" OffPower="0.50" />
+        <SteadyState Duration="180" Power="0.50" />
+        <IntervalsT Repeat="10" OnDuration="30" OffDuration="15" OnPower="1.20" OffPower="0.50" />
+        <Cooldown Duration="420" PowerLow="0.65" PowerHigh="0.45" />
+      </workout>
+    </workout_file>`,
+    { id: 'builtin-ronnestad', source: 'library' }
+  ),
+  parseZwoWorkout(
+    `<workout_file>
+      <name>Five by Four VO2max (5×4 min)</name>
+      <description>5×4 min @ 113% FTP med 3 min återhämtning för maximalt syreupptag.</description>
+      <workout>
+        <Warmup Duration="600" PowerLow="0.48" PowerHigh="0.76" />
+        <IntervalsT Repeat="5" OnDuration="240" OffDuration="180" OnPower="1.13" OffPower="0.52" />
+        <Cooldown Duration="420" PowerLow="0.65" PowerHigh="0.45" />
+      </workout>
+    </workout_file>`,
+    { id: 'builtin-vo2-5x4', source: 'library' }
+  ),
+  parseZwoWorkout(
+    `<workout_file>
+      <name>Five Sprints (Explosiv 30 min)</name>
+      <description>5×20s neuromuskulära spurter @ 160% FTP med god återhämtning mellan dragen.</description>
+      <workout>
+        <Warmup Duration="480" PowerLow="0.48" PowerHigh="0.75" />
+        <IntervalsT Repeat="5" OnDuration="20" OffDuration="180" OnPower="1.60" OffPower="0.55" />
+        <Cooldown Duration="320" PowerLow="0.65" PowerHigh="0.45" />
+      </workout>
+    </workout_file>`,
+    { id: 'builtin-five-sprints', source: 'library' }
+  ),
   finalizeWorkout({
     id: 'builtin-freeride',
     title: 'Fri Körning (Manuellt Motstånd)',

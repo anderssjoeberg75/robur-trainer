@@ -2,7 +2,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 /**
- * Local desktop storage for athlete settings, DPAPI-encrypted RoburformaAI API key,
+ * Local desktop storage for standalone athlete profile, DPAPI-encrypted
+ * RoburformaAI & Strava OAuth credentials, custom standalone workouts,
  * and completed session history.
  */
 export class AppStorage {
@@ -10,8 +11,26 @@ export class AppStorage {
     this.baseDir = baseDir;
     this.cipher = cipher;
     this.settingsPath = path.join(baseDir, 'settings.json');
+    this.stravaPath = path.join(baseDir, 'strava-auth.json');
+    this.customWorkoutsPath = path.join(baseDir, 'custom-workouts.json');
     this.historyPath = path.join(baseDir, 'ride-history.json');
     fs.mkdirSync(baseDir, { recursive: true });
+  }
+
+  _encryptSecret(plain) {
+    if (!plain) return {};
+    if (this.cipher?.isEncryptionAvailable?.()) {
+      return { enc: this.cipher.encryptString(plain).toString('base64') };
+    }
+    return { plain };
+  }
+
+  _decryptSecret(wrapper) {
+    if (!wrapper) return '';
+    if (wrapper.enc && this.cipher?.isEncryptionAvailable?.()) {
+      return this.cipher.decryptString(Buffer.from(wrapper.enc, 'base64'));
+    }
+    return wrapper.plain || '';
   }
 
   loadSettings() {
@@ -78,6 +97,78 @@ export class AppStorage {
     return merged;
   }
 
+  /* ---------- Strava OAuth2 Encrypted Storage ---------- */
+  loadStravaAuth() {
+    const empty = {
+      clientId: '',
+      clientSecret: '',
+      accessToken: '',
+      refreshToken: '',
+      expiresAt: 0,
+      athleteName: '',
+    };
+    if (!fs.existsSync(this.stravaPath)) return empty;
+    try {
+      const raw = JSON.parse(fs.readFileSync(this.stravaPath, 'utf8'));
+      return {
+        clientId: raw.clientId || '',
+        clientSecret: this._decryptSecret(raw.clientSecret),
+        accessToken: this._decryptSecret(raw.accessToken),
+        refreshToken: this._decryptSecret(raw.refreshToken),
+        expiresAt: Number(raw.expiresAt) || 0,
+        athleteName: raw.athleteName || '',
+      };
+    } catch {
+      return empty;
+    }
+  }
+
+  saveStravaAuth(partial) {
+    const cur = this.loadStravaAuth();
+    const merged = { ...cur, ...partial };
+    const toDisk = {
+      clientId: merged.clientId || '',
+      clientSecret: this._encryptSecret(merged.clientSecret),
+      accessToken: this._encryptSecret(merged.accessToken),
+      refreshToken: this._encryptSecret(merged.refreshToken),
+      expiresAt: Number(merged.expiresAt) || 0,
+      athleteName: merged.athleteName || '',
+    };
+    fs.writeFileSync(this.stravaPath, JSON.stringify(toDisk, null, 2), 'utf8');
+    return merged;
+  }
+
+  clearStravaAuth() {
+    if (fs.existsSync(this.stravaPath)) {
+      fs.unlinkSync(this.stravaPath);
+    }
+  }
+
+  /* ---------- Standalone Custom Workouts ---------- */
+  loadCustomWorkouts() {
+    if (!fs.existsSync(this.customWorkoutsPath)) return [];
+    try {
+      const list = JSON.parse(fs.readFileSync(this.customWorkoutsPath, 'utf8'));
+      return Array.isArray(list) ? list : [];
+    } catch {
+      return [];
+    }
+  }
+
+  saveCustomWorkout(workout) {
+    const list = this.loadCustomWorkouts().filter((w) => w.id !== workout.id);
+    list.unshift(workout);
+    fs.writeFileSync(this.customWorkoutsPath, JSON.stringify(list, null, 2), 'utf8');
+    return list;
+  }
+
+  deleteCustomWorkout(workoutId) {
+    const list = this.loadCustomWorkouts().filter((w) => w.id !== workoutId);
+    fs.writeFileSync(this.customWorkoutsPath, JSON.stringify(list, null, 2), 'utf8');
+    return list;
+  }
+
+  /* ---------- Local Ride History ---------- */
   loadRideHistory() {
     if (!fs.existsSync(this.historyPath)) return [];
     try {

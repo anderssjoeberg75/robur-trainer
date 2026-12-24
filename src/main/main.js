@@ -1,5 +1,7 @@
 import path from 'node:path';
 import fs from 'node:fs';
+import http from 'node:http';
+import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import {
   app,
@@ -12,6 +14,7 @@ import {
 import { AppStorage } from './storage.js';
 import { configureWindowsDesktopIdentity } from './windows-desktop.js';
 import { RoburFormaClient } from '../core/robur-api-client.js';
+import { StravaClient } from '../core/strava-client.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -23,6 +26,7 @@ app.commandLine.appendSwitch('enable-experimental-web-platform-features', 'true'
 let mainWindow = null;
 let storage = null;
 let pendingBleCallback = null;
+let activeOauthServer = null;
 
 const hasSingleInstanceLock = configureWindowsDesktopIdentity(app, () => mainWindow);
 
@@ -30,11 +34,11 @@ function createMainWindow() {
   const iconPath = path.join(__dirname, '..', 'renderer', 'icon.png');
   mainWindow = new BrowserWindow({
     width: 1380,
-    height: 900,
+    height: 920,
     minWidth: 1024,
     minHeight: 700,
     backgroundColor: '#0b101b',
-    title: 'RoburTrainer — Wahoo KICKR & RoburformaAI',
+    title: 'RoburTrainer — Fristående • Wahoo KICKR • Strava • RoburformaAI',
     icon: fs.existsSync(iconPath) ? iconPath : undefined,
     autoHideMenuBar: true,
     webPreferences: {
@@ -44,7 +48,6 @@ function createMainWindow() {
     },
   });
 
-  // Handle Web Bluetooth device discovery & selection in custom desktop modal
   mainWindow.webContents.on(
     'select-bluetooth-device',
     (event, deviceList, callback) => {
@@ -60,7 +63,7 @@ function createMainWindow() {
     }
   );
 
-  mainWindow.webContents.session.setBluetoothPairingHandler((details, callback) => {
+  mainWindow.webContents.session.setBluetoothPairingHandler((_details, callback) => {
     callback({ confirmed: true });
   });
 
@@ -83,7 +86,6 @@ function createMainWindow() {
         const img1 = await mainWindow.webContents.capturePage();
         fs.writeFileSync(path.join(dir, 'robur_trainer_library.png'), img1.toPNG());
 
-        // Switch to cockpit and simulate a few seconds of riding for screenshot
         await mainWindow.webContents.executeJavaScript(`
           document.querySelector('[data-view="cockpit"]').click();
           document.getElementById('btn-toggle-sim').click();
@@ -93,13 +95,122 @@ function createMainWindow() {
         const img2 = await mainWindow.webContents.capturePage();
         fs.writeFileSync(path.join(dir, 'robur_trainer_cockpit.png'), img2.toPNG());
       }
-      if (rendererErrors.length > 0 || cardCount < 4) {
+      if (rendererErrors.length > 0 || cardCount < 10) {
         app.exit(1);
         return;
       }
       app.quit();
     });
   }
+}
+
+function getPublicStravaStatus() {
+  const st = storage.loadStravaAuth();
+  return {
+    connected: Boolean(st.refreshToken || st.accessToken),
+    clientId: st.clientId || '',
+    hasClientSecret: Boolean(st.clientSecret),
+    athleteName: st.athleteName || '',
+  };
+}
+
+function startStravaLoopbackOAuth({ clientId, clientSecret }) {
+  if (activeOauthServer) {
+    try {
+      activeOauthServer.close();
+    } catch {
+      // ignore
+    }
+    activeOauthServer = null;
+  }
+
+  return new Promise((resolve, reject) => {
+    const csrfState = crypto.randomBytes(16).toString('hex');
+    const timeout = setTimeout(() => {
+      if (activeOauthServer) {
+        activeOauthServer.close();
+        activeOauthServer = null;
+      }
+      reject(new Error('Tidsgränsen för Strava-inloggningen (3 min) löpte ut.'));
+    }, 180000);
+
+    const server = http.createServer(async (req, res) => {
+      try {
+        const reqUrl = new URL(req.url || '/', 'http://127.0.0.1');
+        if (reqUrl.pathname !== '/strava/callback') {
+          res.writeHead(404);
+          res.end('Not Found');
+          return;
+        }
+
+        const errParam = reqUrl.searchParams.get('error');
+        const code = reqUrl.searchParams.get('code');
+        const returnedState = reqUrl.searchParams.get('state');
+
+        if (errParam || !code || returnedState !== csrfState) {
+          res.writeHead(400, { 'Content-Type': 'text/html; charset=utf-8' });
+          res.end(
+            '<html><body style="background:#0b101b;color:#fca5a5;font-family:Segoe UI,sans-serif;padding:3rem;text-align:center;"><h2>Strava-kopplingen avbröts</h2><p>Du kan stänga den här fliken och försöka igen i RoburTrainer.</p></body></html>'
+          );
+          clearTimeout(timeout);
+          server.close();
+          activeOauthServer = null;
+          reject(new Error('Strava-auktoriseringen avbröts eller nekades.'));
+          return;
+        }
+
+        const tokens = await StravaClient.exchangeCode({
+          clientId,
+          clientSecret,
+          code,
+        });
+
+        storage.saveStravaAuth({
+          clientId,
+          clientSecret,
+          accessToken: tokens.accessToken,
+          refreshToken: tokens.refreshToken,
+          expiresAt: tokens.expiresAt,
+          athleteName: tokens.athleteName,
+        });
+
+        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+        res.end(
+          `<html><body style="background:#0b101b;color:#f8fafc;font-family:Segoe UI,sans-serif;padding:3rem;text-align:center;"><h2 style="color:#10b981;">✓ Strava är nu kopplat till RoburTrainer!</h2><p>Inloggad som <strong>${tokens.athleteName}</strong>. Du kan stänga den här webbläsarfliken.</p></body></html>`
+        );
+
+        clearTimeout(timeout);
+        server.close();
+        activeOauthServer = null;
+
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          if (mainWindow.isMinimized()) mainWindow.restore();
+          mainWindow.focus();
+        }
+
+        resolve(getPublicStravaStatus());
+      } catch (err) {
+        res.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8' });
+        res.end(`Fel vid Strava-koppling: ${err.message}`);
+        clearTimeout(timeout);
+        server.close();
+        activeOauthServer = null;
+        reject(err);
+      }
+    });
+
+    activeOauthServer = server;
+    server.listen(0, '127.0.0.1', () => {
+      const addr = server.address();
+      const redirectUri = `http://127.0.0.1:${addr.port}/strava/callback`;
+      const authUrl = StravaClient.buildAuthorizeUrl({
+        clientId,
+        redirectUri,
+        state: csrfState,
+      });
+      shell.openExternal(authUrl);
+    });
+  });
 }
 
 function registerIpcHandlers() {
@@ -125,6 +236,7 @@ function registerIpcHandlers() {
     const s = storage.loadSettings();
     return {
       ...s,
+      apiKey: undefined,
       hasApiKey: Boolean(s.apiKey),
       maskedApiKey: s.apiKey
         ? `${s.apiKey.slice(0, 8)}••••••••${s.apiKey.slice(-4)}`
@@ -134,7 +246,6 @@ function registerIpcHandlers() {
 
   ipcMain.handle('settings:save', (_evt, partial) => {
     const next = { ...partial };
-    // Only overwrite apiKey if explicitly provided as non-empty or clearApiKey=true
     if (partial.clearApiKey) {
       next.apiKey = '';
       delete next.clearApiKey;
@@ -152,6 +263,7 @@ function registerIpcHandlers() {
     };
   });
 
+  /* ---------- RoburformaAI Optional Integration ---------- */
   ipcMain.handle('robur:check-status', async (_evt, maybeNewKey) => {
     const s = storage.loadSettings();
     const key = (maybeNewKey && maybeNewKey.trim()) || s.apiKey;
@@ -185,13 +297,82 @@ function registerIpcHandlers() {
     return client.uploadCompletedWorkout(payload);
   });
 
-  ipcMain.handle('history:list', () => storage.loadRideHistory());
+  /* ---------- Strava OAuth2 & 1 Hz TCX Upload Integration ---------- */
+  ipcMain.handle('strava:status', () => getPublicStravaStatus());
 
+  ipcMain.handle('strava:connect-oauth', async (_evt, { clientId, clientSecret }) => {
+    const existing = storage.loadStravaAuth();
+    const cid = String(clientId || existing.clientId || '').trim();
+    const csec = String(clientSecret || existing.clientSecret || '').trim();
+    if (!cid || !csec) {
+      throw new Error('Ange både Strava Client ID och Client Secret först.');
+    }
+    storage.saveStravaAuth({ clientId: cid, clientSecret: csec });
+    return startStravaLoopbackOAuth({ clientId: cid, clientSecret: csec });
+  });
+
+  ipcMain.handle(
+    'strava:save-tokens',
+    async (_evt, { clientId, clientSecret, refreshToken }) => {
+      const existing = storage.loadStravaAuth();
+      const cid = String(clientId || existing.clientId || '').trim();
+      const csec = String(clientSecret || existing.clientSecret || '').trim();
+      const rtok = String(refreshToken || existing.refreshToken || '').trim();
+      if (!cid || !csec || !rtok) {
+        throw new Error('Client ID, Client Secret och Refresh Token krävs.');
+      }
+      const client = new StravaClient({
+        clientId: cid,
+        clientSecret: csec,
+        refreshToken: rtok,
+        expiresAt: 0,
+      });
+      await client.ensureValidAccessToken();
+      storage.saveStravaAuth({
+        clientId: cid,
+        clientSecret: csec,
+        accessToken: client.accessToken,
+        refreshToken: client.refreshToken,
+        expiresAt: client.expiresAt,
+        athleteName: existing.athleteName || 'Strava-konto',
+      });
+      return getPublicStravaStatus();
+    }
+  );
+
+  ipcMain.handle('strava:disconnect', () => {
+    storage.clearStravaAuth();
+    return getPublicStravaStatus();
+  });
+
+  ipcMain.handle('strava:upload-tcx', async (_evt, payload) => {
+    const auth = storage.loadStravaAuth();
+    const client = new StravaClient({
+      clientId: auth.clientId,
+      clientSecret: auth.clientSecret,
+      accessToken: auth.accessToken,
+      refreshToken: auth.refreshToken,
+      expiresAt: auth.expiresAt,
+      onTokensRefreshed: (next) => storage.saveStravaAuth(next),
+    });
+    return client.uploadTcxActivity(payload);
+  });
+
+  /* ---------- Standalone Custom Workouts & History ---------- */
+  ipcMain.handle('workouts:list-custom', () => storage.loadCustomWorkouts());
+  ipcMain.handle('workouts:save-custom', (_evt, workout) =>
+    storage.saveCustomWorkout(workout)
+  );
+  ipcMain.handle('workouts:delete-custom', (_evt, workoutId) =>
+    storage.deleteCustomWorkout(workoutId)
+  );
+
+  ipcMain.handle('history:list', () => storage.loadRideHistory());
   ipcMain.handle('history:append', (_evt, entry) => storage.appendRideHistory(entry));
 
   ipcMain.handle('file:import-zwo', async () => {
     const result = await dialog.showOpenDialog(mainWindow, {
-      title: 'Importera Zwift / RoburformaAI .zwo-pass',
+      title: 'Importera Zwift / Strukturerat .zwo-pass',
       filters: [{ name: 'Workout (.zwo, .xml)', extensions: ['zwo', 'xml'] }],
       properties: ['openFile'],
     });
