@@ -11,7 +11,7 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "build:icon": "node scripts/generate-icon.js",
-    "dist:win": "node scripts/generate-icon.js && electron-builder --win nsis --x64"
+    "dist:win": "node scripts/generate-icon.js && electron-builder --win nsis --x64 --publish never"
   },
   "build": {
     "appId": "app.roburformaai.roburtrainer",
