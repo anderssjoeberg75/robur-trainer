@@ -5,9 +5,36 @@
 
 **RoburTrainer** är ett fristående, installerbart **Windows-skrivbordsprogram** för inomhuscykling på **Wahoo KICKR** (Bluetooth FTMS & Cycling Power) med **Bluetooth-pulsmätning**. Appen kan köras **helt fristående** (med egen passbyggare, 12 inbyggda pass, `.zwo`-import och lokal historik) samt kopplas valfritt till **Strava** (direkt 1 Hz `.TCX`-uppladdning via OAuth2) och/eller **[RoburformaAI (`app.roburformaai.app`)](https://app.roburformaai.app)**.
 
-![Fristående Träningsbibliotek & Passbyggare](docs/screenshots/robur_trainer_library.png)
+---
 
-![Live ERG- och motstånds-cockpit](docs/screenshots/robur_trainer_cockpit.png)
+## 📸 Skärmdumpar
+
+### 1. Passbibliotek (Fristående läge)
+12 förbyggda pass över samtliga effektzoner med miniatyrgrafer, beräknad Load (TSS) och Intensity Factor (IF), sök- och zonfilter samt genväg till egen passbyggare och `.ZWO`-import.
+
+![Passbibliotek i fristående läge](docs/screenshots/01-library.png)
+
+### 2. Live ERG- & Motstånds-cockpit
+Realtidsvy för Wahoo KICKR och Bluetooth-puls med målwatt (ERG), 3s-snitt, aktuell pulszon (`Z1`–`Z5`), kadens, hastighet, nedräkning för aktivt intervallblock och realtidsplottad effekt- och pulskurva.
+
+![Live ERG- och motstånds-cockpit](docs/screenshots/04-live-cockpit.png)
+
+### 3. Efteranalys, Strava-uppladdning & RoburformaAI-synk
+Direkt efter avslutat pass beräknas Normalized Power (NP), TSS/IF, tid i pulszoner (`Z1`–`Z5`), aerob pulsdrift (`Pw:Hr %`) och intervallprecision per block — med ett-klicksuppladdning till **Strava** (`VirtualRide` 1 Hz `.TCX`), **RoburformaAI** samt lokal `.TCX`-export.
+
+![Efteranalys samt uppladdning till Strava och RoburformaAI](docs/screenshots/05-post-workout-analysis.png)
+
+### 4. Passdetaljer & Inbyggd Passbyggare
+Detaljerad förhandsgranskning med personliga wattmål utifrån din FTP samt en inbyggd lokal passbyggare för att skapa egna intervall- och distanspass utan molnkonto.
+
+| Passdetaljer (`Rønnestad 30/15 Starter`) | Skapa eget pass (Fristående passbyggare) |
+|---|---|
+| ![Detaljvy för ett träningspass](docs/screenshots/02-workout-detail.png) | ![Inbyggd passbyggare](docs/screenshots/03-workout-builder.png) |
+
+### 5. Lokal Atletprofil, Strava OAuth2 & RoburformaAI
+Samlad inställningsvy för din lokala profil (FTP, vikt, maxpuls, vilopuls) samt valfria DPAPI-krypterade kopplingar mot Strava och `app.roburformaai.app`.
+
+![Profil samt Strava- och RoburformaAI-integrationer](docs/screenshots/06-integrations-settings.png)
 
 ---
 
