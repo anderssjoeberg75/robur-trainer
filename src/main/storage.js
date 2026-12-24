@@ -11,6 +11,7 @@ export class AppStorage {
     this.baseDir = baseDir;
     this.cipher = cipher;
     this.settingsPath = path.join(baseDir, 'settings.json');
+    this.roburSessionPath = path.join(baseDir, 'robur-session.json');
     this.stravaPath = path.join(baseDir, 'strava-auth.json');
     this.customWorkoutsPath = path.join(baseDir, 'custom-workouts.json');
     this.historyPath = path.join(baseDir, 'ride-history.json');
@@ -95,6 +96,47 @@ export class AppStorage {
 
     fs.writeFileSync(this.settingsPath, JSON.stringify(toDisk, null, 2), 'utf8');
     return merged;
+  }
+
+  /* ---------- RoburformaAI Direct Login Session Storage ---------- */
+  loadRoburSession() {
+    const empty = {
+      email: '',
+      sessionCookie: '',
+      autoProvisionedKey: '',
+      autoUpload: true,
+    };
+    if (!fs.existsSync(this.roburSessionPath)) return empty;
+    try {
+      const raw = JSON.parse(fs.readFileSync(this.roburSessionPath, 'utf8'));
+      return {
+        email: raw.email || '',
+        sessionCookie: this._decryptSecret(raw.sessionCookie),
+        autoProvisionedKey: this._decryptSecret(raw.autoProvisionedKey),
+        autoUpload: raw.autoUpload !== false,
+      };
+    } catch {
+      return empty;
+    }
+  }
+
+  saveRoburSession(partial) {
+    const cur = this.loadRoburSession();
+    const merged = { ...cur, ...partial };
+    const toDisk = {
+      email: merged.email || '',
+      sessionCookie: this._encryptSecret(merged.sessionCookie),
+      autoProvisionedKey: this._encryptSecret(merged.autoProvisionedKey),
+      autoUpload: merged.autoUpload !== false,
+    };
+    fs.writeFileSync(this.roburSessionPath, JSON.stringify(toDisk, null, 2), 'utf8');
+    return merged;
+  }
+
+  clearRoburSession() {
+    if (fs.existsSync(this.roburSessionPath)) {
+      fs.unlinkSync(this.roburSessionPath);
+    }
   }
 
   /* ---------- Strava OAuth2 Encrypted Storage ---------- */

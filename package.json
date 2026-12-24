@@ -1,6 +1,6 @@
 {
   "name": "robur-trainer",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Fristående Windows-app för Wahoo KICKR, Bluetooth-puls, Strava och RoburformaAI",
   "author": "Anders Sjöberg",
   "license": "MIT",

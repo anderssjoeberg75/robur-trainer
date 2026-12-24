@@ -4,17 +4,22 @@ contextBridge.exposeInMainWorld('roburDesktop', {
   loadSettings: () => ipcRenderer.invoke('settings:load'),
   saveSettings: (partial) => ipcRenderer.invoke('settings:save', partial),
 
-  // RoburformaAI optional integration
-  checkRoburStatus: (apiKey) => ipcRenderer.invoke('robur:check-status', apiKey),
+  // RoburformaAI Simple Login (Email + Password + 2FA, zero API keys!)
+  getRoburAuthStatus: () => ipcRenderer.invoke('robur:auth-status'),
+  loginRobur: (creds) => ipcRenderer.invoke('robur:login', creds),
+  verifyRoburMfa: (payload) => ipcRenderer.invoke('robur:verify-mfa', payload),
+  openRoburWebLogin: () => ipcRenderer.invoke('robur:web-login'),
+  setRoburAutoUpload: (enabled) => ipcRenderer.invoke('robur:set-auto-upload', enabled),
+  logoutRobur: () => ipcRenderer.invoke('robur:logout'),
   syncRoburWorkouts: (opts) => ipcRenderer.invoke('robur:sync-all', opts),
   uploadCompletedWorkout: (payload) => ipcRenderer.invoke('robur:upload-workout', payload),
 
-  // Strava optional integration
+  // Strava Integration (Zero-setup file helper + OAuth2 1-click upload)
   getStravaStatus: () => ipcRenderer.invoke('strava:status'),
   connectStravaOAuth: (creds) => ipcRenderer.invoke('strava:connect-oauth', creds),
-  saveStravaTokens: (creds) => ipcRenderer.invoke('strava:save-tokens', creds),
   disconnectStrava: () => ipcRenderer.invoke('strava:disconnect'),
   uploadStravaTcx: (payload) => ipcRenderer.invoke('strava:upload-tcx', payload),
+  quickStravaFileUpload: (payload) => ipcRenderer.invoke('strava:quick-file-upload', payload),
 
   // Standalone custom workouts & history
   listCustomWorkouts: () => ipcRenderer.invoke('workouts:list-custom'),

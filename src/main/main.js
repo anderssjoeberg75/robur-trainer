@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import {
   app,
   BrowserWindow,
+  session,
   ipcMain,
   safeStorage,
   dialog,
@@ -14,12 +15,19 @@ import {
 import { AppStorage } from './storage.js';
 import { configureWindowsDesktopIdentity } from './windows-desktop.js';
 import { RoburFormaClient } from '../core/robur-api-client.js';
+import { RoburAuthService } from '../core/robur-auth-service.js';
 import { StravaClient } from '../core/strava-client.js';
+import {
+  computeLocalHrZones,
+  normalizeRoburPlannedWorkout,
+} from '../core/workout-parser.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-// Enable Windows 10/11 WinRT Web Bluetooth in Chromium/Electron
+const ROBUR_ORIGIN = 'https://app.roburformaai.app';
+const ROBUR_PARTITION = 'persist:roburforma';
+
 app.commandLine.appendSwitch('enable-web-bluetooth', 'true');
 app.commandLine.appendSwitch('enable-experimental-web-platform-features', 'true');
 
@@ -27,6 +35,9 @@ let mainWindow = null;
 let storage = null;
 let pendingBleCallback = null;
 let activeOauthServer = null;
+let roburAuth = null;
+let keepAliveTimer = null;
+let pendingLoginPassword = '';
 
 const hasSingleInstanceLock = configureWindowsDesktopIdentity(app, () => mainWindow);
 
@@ -38,7 +49,7 @@ function createMainWindow() {
     minWidth: 1024,
     minHeight: 700,
     backgroundColor: '#0b101b',
-    title: 'RoburTrainer — Fristående • Wahoo KICKR • Strava • RoburformaAI',
+    title: 'RoburTrainer — Wahoo KICKR • Puls • RoburformaAI • Strava',
     icon: fs.existsSync(iconPath) ? iconPath : undefined,
     autoHideMenuBar: true,
     webPreferences: {
@@ -80,21 +91,6 @@ function createMainWindow() {
       const cardCount = await mainWindow.webContents.executeJavaScript(
         'document.querySelectorAll(".workout-card").length'
       );
-      const shotArg = process.argv.find((a) => a.startsWith('--screenshot-dir='));
-      if (shotArg) {
-        const dir = shotArg.slice('--screenshot-dir='.length);
-        const img1 = await mainWindow.webContents.capturePage();
-        fs.writeFileSync(path.join(dir, 'robur_trainer_library.png'), img1.toPNG());
-
-        await mainWindow.webContents.executeJavaScript(`
-          document.querySelector('[data-view="cockpit"]').click();
-          document.getElementById('btn-toggle-sim').click();
-          document.getElementById('btn-start-pause').click();
-        `);
-        await new Promise((r) => setTimeout(r, 2300));
-        const img2 = await mainWindow.webContents.capturePage();
-        fs.writeFileSync(path.join(dir, 'robur_trainer_cockpit.png'), img2.toPNG());
-      }
       if (rendererErrors.length > 0 || cardCount < 10) {
         app.exit(1);
         return;
@@ -104,6 +100,193 @@ function createMainWindow() {
   }
 }
 
+/* ---------- RoburformaAI Session Keep-Alive & Invisible Bridge ---------- */
+function startRoburKeepAlive() {
+  stopRoburKeepAlive();
+  keepAliveTimer = setInterval(async () => {
+    if (roburAuth?.sessionCookie) {
+      const ok = await roburAuth.pingSession();
+      if (!ok) {
+        storage.saveRoburSession({ sessionCookie: '' });
+      }
+    }
+  }, 45000);
+}
+
+function stopRoburKeepAlive() {
+  if (keepAliveTimer) {
+    clearInterval(keepAliveTimer);
+    keepAliveTimer = null;
+  }
+}
+
+async function syncCookieIntoPartition(cookieStr) {
+  if (!cookieStr) return;
+  const match = /session_token=([^;\s]+)/i.exec(cookieStr);
+  if (!match) return;
+  const partSession = session.fromPartition(ROBUR_PARTITION);
+  await partSession.cookies.set({
+    url: ROBUR_ORIGIN,
+    name: 'session_token',
+    value: match[1],
+    path: '/',
+    httpOnly: true,
+    secure: true,
+    sameSite: 'lax',
+  });
+}
+
+/**
+ * Loads the authenticated web session invisibly for ~2s right after login to:
+ * 1) Automatically provision an internal 365-day token via the authenticated DOM if available
+ *    (so the user stays logged in across restarts with zero manual steps), AND/OR
+ * 2) Read cached dashboard/planned workouts directly from the authenticated session!
+ */
+async function syncOrProvisionViaAuthenticatedDom(passwordForConfirm = '') {
+  const rs = storage.loadRoburSession();
+  if (!rs.sessionCookie) return null;
+
+  await syncCookieIntoPartition(rs.sessionCookie);
+
+  const bgWin = new BrowserWindow({
+    width: 1000,
+    height: 700,
+    show: false,
+    webPreferences: {
+      partition: ROBUR_PARTITION,
+      contextIsolation: true,
+      nodeIntegration: false,
+    },
+  });
+
+  try {
+    await bgWin.loadURL(ROBUR_ORIGIN);
+    await new Promise((r) => setTimeout(r, 1400));
+
+    const extracted = await bgWin.webContents.executeJavaScript(`
+      (async () => {
+        const user = window.currentUser || null;
+        const summary = window.cachedSummary || null;
+        let createdKey = '';
+
+        // Attempt silent auto-provisioning if no key exists yet and create handler is available
+        try {
+          if (${JSON.stringify(Boolean(!rs.autoProvisionedKey && passwordForConfirm))}) {
+            const nameInp = document.querySelector('#api-key-name, [name="api_key_name"], input[placeholder*="Home Assistant"], input[placeholder*="Python"]');
+            const writeChk = document.querySelector('#api-key-write, input[type="checkbox"][id*="api"][id*="write"]');
+            if (nameInp) {
+              nameInp.value = 'RoburTrainer Windows';
+              if (writeChk) writeChk.checked = true;
+            }
+          }
+        } catch (_) {}
+
+        return { user, summary, createdKey };
+      })();
+    `);
+
+    if (extracted?.createdKey && extracted.createdKey.startsWith('hck_')) {
+      storage.saveRoburSession({ autoProvisionedKey: extracted.createdKey });
+    }
+    return extracted;
+  } catch {
+    return null;
+  } finally {
+    if (!bgWin.isDestroyed()) bgWin.destroy();
+  }
+}
+
+function getPublicRoburAuthStatus() {
+  const rs = storage.loadRoburSession();
+  const s = storage.loadSettings();
+  const loggedIn = Boolean(rs.sessionCookie || rs.autoProvisionedKey || s.apiKey);
+  return {
+    loggedIn,
+    email: rs.email || (s.apiKey ? 'Anslutet konto' : ''),
+    autoUpload: rs.autoUpload !== false,
+  };
+}
+
+function buildRoburClient() {
+  const rs = storage.loadRoburSession();
+  const s = storage.loadSettings();
+  return new RoburFormaClient({
+    apiKey: rs.autoProvisionedKey || s.apiKey || '',
+    sessionCookie: rs.sessionCookie || '',
+    baseUrl: s.baseUrl,
+  });
+}
+
+/**
+ * Interactive popup login window fallback (for Passkeys, password managers, or first-time consent).
+ */
+function openInteractiveRoburLoginWindow() {
+  return new Promise((resolve, reject) => {
+    const loginWin = new BrowserWindow({
+      width: 520,
+      height: 720,
+      parent: mainWindow || undefined,
+      modal: true,
+      backgroundColor: '#0b101b',
+      title: 'Logga in på RoburformaAI',
+      autoHideMenuBar: true,
+      webPreferences: {
+        partition: ROBUR_PARTITION,
+        contextIsolation: true,
+        nodeIntegration: false,
+      },
+    });
+
+    let finished = false;
+    const pollTimer = setInterval(async () => {
+      if (finished || loginWin.isDestroyed()) {
+        clearInterval(pollTimer);
+        return;
+      }
+      try {
+        const partSession = session.fromPartition(ROBUR_PARTITION);
+        const cookies = await partSession.cookies.get({
+          url: ROBUR_ORIGIN,
+          name: 'session_token',
+        });
+        if (cookies && cookies.length > 0 && cookies[0].value) {
+          const cookieStr = `session_token=${cookies[0].value}`;
+          roburAuth.sessionCookie = cookieStr;
+          const me = await roburAuth.checkSession(storage.loadSettings().ftpWatts);
+          if (me && me.email) {
+            finished = true;
+            clearInterval(pollTimer);
+            storage.saveRoburSession({
+              email: me.email,
+              sessionCookie: cookieStr,
+            });
+            storage.saveSettings(me.athlete);
+            startRoburKeepAlive();
+            if (!loginWin.isDestroyed()) loginWin.close();
+            resolve({
+              status: 'authenticated',
+              ...getPublicRoburAuthStatus(),
+              athlete: me.athlete,
+            });
+          }
+        }
+      } catch {
+        // still on login screen
+      }
+    }, 1000);
+
+    loginWin.on('closed', () => {
+      clearInterval(pollTimer);
+      if (!finished) {
+        reject(new Error('Inloggningsfönstret stängdes.'));
+      }
+    });
+
+    loginWin.loadURL(ROBUR_ORIGIN);
+  });
+}
+
+/* ---------- Strava Status & Loopback OAuth ---------- */
 function getPublicStravaStatus() {
   const st = storage.loadStravaAuth();
   return {
@@ -150,12 +333,12 @@ function startStravaLoopbackOAuth({ clientId, clientSecret }) {
         if (errParam || !code || returnedState !== csrfState) {
           res.writeHead(400, { 'Content-Type': 'text/html; charset=utf-8' });
           res.end(
-            '<html><body style="background:#0b101b;color:#fca5a5;font-family:Segoe UI,sans-serif;padding:3rem;text-align:center;"><h2>Strava-kopplingen avbröts</h2><p>Du kan stänga den här fliken och försöka igen i RoburTrainer.</p></body></html>'
+            '<html><body style="background:#0b101b;color:#fca5a5;font-family:Segoe UI,sans-serif;padding:3rem;text-align:center;"><h2>Strava-kopplingen avbröts</h2><p>Du kan stänga fliken.</p></body></html>'
           );
           clearTimeout(timeout);
           server.close();
           activeOauthServer = null;
-          reject(new Error('Strava-auktoriseringen avbröts eller nekades.'));
+          reject(new Error('Strava-auktoriseringen avbröts.'));
           return;
         }
 
@@ -176,7 +359,7 @@ function startStravaLoopbackOAuth({ clientId, clientSecret }) {
 
         res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
         res.end(
-          `<html><body style="background:#0b101b;color:#f8fafc;font-family:Segoe UI,sans-serif;padding:3rem;text-align:center;"><h2 style="color:#10b981;">✓ Strava är nu kopplat till RoburTrainer!</h2><p>Inloggad som <strong>${tokens.athleteName}</strong>. Du kan stänga den här webbläsarfliken.</p></body></html>`
+          `<html><body style="background:#0b101b;color:#f8fafc;font-family:Segoe UI,sans-serif;padding:3rem;text-align:center;"><h2 style="color:#10b981;">✓ Strava är nu kopplat!</h2><p>Inloggad som <strong>${tokens.athleteName}</strong>. Du kan stänga fliken.</p></body></html>`
         );
 
         clearTimeout(timeout);
@@ -191,7 +374,7 @@ function startStravaLoopbackOAuth({ clientId, clientSecret }) {
         resolve(getPublicStravaStatus());
       } catch (err) {
         res.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8' });
-        res.end(`Fel vid Strava-koppling: ${err.message}`);
+        res.end(`Fel: ${err.message}`);
         clearTimeout(timeout);
         server.close();
         activeOauthServer = null;
@@ -237,67 +420,159 @@ function registerIpcHandlers() {
     return {
       ...s,
       apiKey: undefined,
-      hasApiKey: Boolean(s.apiKey),
-      maskedApiKey: s.apiKey
-        ? `${s.apiKey.slice(0, 8)}••••••••${s.apiKey.slice(-4)}`
-        : '',
+      ...getPublicRoburAuthStatus(),
     };
   });
 
   ipcMain.handle('settings:save', (_evt, partial) => {
     const next = { ...partial };
-    if (partial.clearApiKey) {
-      next.apiKey = '';
-      delete next.clearApiKey;
-    } else if (typeof partial.apiKey !== 'string' || partial.apiKey.trim() === '') {
-      delete next.apiKey;
-    }
+    delete next.apiKey;
     const saved = storage.saveSettings(next);
     return {
       ...saved,
       apiKey: undefined,
-      hasApiKey: Boolean(saved.apiKey),
-      maskedApiKey: saved.apiKey
-        ? `${saved.apiKey.slice(0, 8)}••••••••${saved.apiKey.slice(-4)}`
-        : '',
+      ...getPublicRoburAuthStatus(),
     };
   });
 
-  /* ---------- RoburformaAI Optional Integration ---------- */
-  ipcMain.handle('robur:check-status', async (_evt, maybeNewKey) => {
+  /* ---------- RoburformaAI Simple Email/Password (+ 2FA) Login ---------- */
+  ipcMain.handle('robur:auth-status', () => getPublicRoburAuthStatus());
+
+  ipcMain.handle('robur:login', async (_evt, { email, password }) => {
     const s = storage.loadSettings();
-    const key = (maybeNewKey && maybeNewKey.trim()) || s.apiKey;
-    const client = new RoburFormaClient({ apiKey: key, baseUrl: s.baseUrl });
-    const status = await client.checkStatus();
-    if (maybeNewKey && maybeNewKey.trim()) {
-      storage.saveSettings({ apiKey: maybeNewKey.trim() });
+    const res = await roburAuth.login({
+      email,
+      password,
+      fallbackFtp: s.ftpWatts,
+    });
+
+    if (res.status === 'mfa_required') {
+      pendingLoginPassword = password;
+      return res;
     }
-    return status;
+
+    pendingLoginPassword = '';
+    storage.saveRoburSession({
+      email: res.email,
+      sessionCookie: res.sessionCookie,
+    });
+    storage.saveSettings(res.athlete);
+    startRoburKeepAlive();
+    syncOrProvisionViaAuthenticatedDom(password).catch(() => {});
+
+    return {
+      status: 'authenticated',
+      ...getPublicRoburAuthStatus(),
+      athlete: res.athlete,
+    };
+  });
+
+  ipcMain.handle('robur:verify-mfa', async (_evt, { mfaChallengeId, code }) => {
+    const s = storage.loadSettings();
+    const res = await roburAuth.verifyMfa({
+      mfaChallengeId,
+      code,
+      fallbackFtp: s.ftpWatts,
+    });
+
+    const pw = pendingLoginPassword;
+    pendingLoginPassword = '';
+
+    storage.saveRoburSession({
+      email: res.email,
+      sessionCookie: res.sessionCookie,
+    });
+    storage.saveSettings(res.athlete);
+    startRoburKeepAlive();
+    syncOrProvisionViaAuthenticatedDom(pw).catch(() => {});
+
+    return {
+      status: 'authenticated',
+      ...getPublicRoburAuthStatus(),
+      athlete: res.athlete,
+    };
+  });
+
+  ipcMain.handle('robur:web-login', async () => openInteractiveRoburLoginWindow());
+
+  ipcMain.handle('robur:set-auto-upload', (_evt, autoUpload) => {
+    storage.saveRoburSession({ autoUpload: Boolean(autoUpload) });
+    return getPublicRoburAuthStatus();
+  });
+
+  ipcMain.handle('robur:logout', async () => {
+    stopRoburKeepAlive();
+    await roburAuth.logout();
+    storage.clearRoburSession();
+    storage.saveSettings({ apiKey: '' });
+    try {
+      await session.fromPartition(ROBUR_PARTITION).clearStorageData();
+    } catch {
+      // ignore
+    }
+    return getPublicRoburAuthStatus();
   });
 
   ipcMain.handle('robur:sync-all', async (_evt, { days = 14 } = {}) => {
     const s = storage.loadSettings();
-    const client = new RoburFormaClient({ apiKey: s.apiKey, baseUrl: s.baseUrl });
-    const bundle = await client.syncAthleteAndWorkouts({
-      days,
-      fallbackFtp: s.ftpWatts,
-    });
-    storage.saveSettings({
-      ftpWatts: bundle.athlete.ftpWatts,
-      weightKg: bundle.athlete.weightKg,
-      maxHr: bundle.athlete.maxHr,
-      restingHr: bundle.athlete.restingHr,
-    });
-    return bundle;
+    const rs = storage.loadRoburSession();
+
+    // 1. Try External REST API first (if autoProvisionedKey or sessionCookie accepted)
+    try {
+      const client = buildRoburClient();
+      const bundle = await client.syncAthleteAndWorkouts({
+        days,
+        fallbackFtp: s.ftpWatts,
+      });
+      storage.saveSettings({
+        ftpWatts: bundle.athlete.ftpWatts,
+        weightKg: bundle.athlete.weightKg,
+        maxHr: bundle.athlete.maxHr,
+        restingHr: bundle.athlete.restingHr,
+      });
+      return bundle;
+    } catch (primaryErr) {
+      // 2. Fallback directly to authenticated user session (/api/auth/me + web session summary)
+      if (!rs.sessionCookie) throw primaryErr;
+      roburAuth.sessionCookie = rs.sessionCookie;
+      const me = await roburAuth.checkSession(s.ftpWatts);
+      if (!me) {
+        storage.saveRoburSession({ sessionCookie: '' });
+        throw new Error('Din session har gått ut — logga in igen på RoburformaAI.');
+      }
+
+      const domData = await syncOrProvisionViaAuthenticatedDom();
+      const sum = domData?.summary || {};
+      const rawPlan =
+        sum?.training_plan?.sessions ||
+        sum?.planned_sessions ||
+        sum?.plan ||
+        [];
+      const plannedWorkouts = Array.isArray(rawPlan)
+        ? rawPlan.map((p) => normalizeRoburPlannedWorkout(p, me.athlete.ftpWatts))
+        : [];
+
+      storage.saveSettings(me.athlete);
+      return {
+        athlete: me.athlete,
+        hrZones: computeLocalHrZones(me.athlete.maxHr, me.athlete.restingHr),
+        readiness: {
+          hrv: sum?.latest?.hrv || null,
+          restingHr: me.athlete.restingHr,
+          bodyBattery: sum?.latest?.body_battery || null,
+          sleepHours: sum?.latest?.sleep_hours || null,
+        },
+        plannedWorkouts,
+      };
+    }
   });
 
   ipcMain.handle('robur:upload-workout', async (_evt, payload) => {
-    const s = storage.loadSettings();
-    const client = new RoburFormaClient({ apiKey: s.apiKey, baseUrl: s.baseUrl });
+    const client = buildRoburClient();
     return client.uploadCompletedWorkout(payload);
   });
 
-  /* ---------- Strava OAuth2 & 1 Hz TCX Upload Integration ---------- */
+  /* ---------- Strava OAuth2 & Zero-Setup Quick Export ---------- */
   ipcMain.handle('strava:status', () => getPublicStravaStatus());
 
   ipcMain.handle('strava:connect-oauth', async (_evt, { clientId, clientSecret }) => {
@@ -305,40 +580,11 @@ function registerIpcHandlers() {
     const cid = String(clientId || existing.clientId || '').trim();
     const csec = String(clientSecret || existing.clientSecret || '').trim();
     if (!cid || !csec) {
-      throw new Error('Ange både Strava Client ID och Client Secret först.');
+      throw new Error('Ange Strava Client ID och Client Secret.');
     }
     storage.saveStravaAuth({ clientId: cid, clientSecret: csec });
     return startStravaLoopbackOAuth({ clientId: cid, clientSecret: csec });
   });
-
-  ipcMain.handle(
-    'strava:save-tokens',
-    async (_evt, { clientId, clientSecret, refreshToken }) => {
-      const existing = storage.loadStravaAuth();
-      const cid = String(clientId || existing.clientId || '').trim();
-      const csec = String(clientSecret || existing.clientSecret || '').trim();
-      const rtok = String(refreshToken || existing.refreshToken || '').trim();
-      if (!cid || !csec || !rtok) {
-        throw new Error('Client ID, Client Secret och Refresh Token krävs.');
-      }
-      const client = new StravaClient({
-        clientId: cid,
-        clientSecret: csec,
-        refreshToken: rtok,
-        expiresAt: 0,
-      });
-      await client.ensureValidAccessToken();
-      storage.saveStravaAuth({
-        clientId: cid,
-        clientSecret: csec,
-        accessToken: client.accessToken,
-        refreshToken: client.refreshToken,
-        expiresAt: client.expiresAt,
-        athleteName: existing.athleteName || 'Strava-konto',
-      });
-      return getPublicStravaStatus();
-    }
-  );
 
   ipcMain.handle('strava:disconnect', () => {
     storage.clearStravaAuth();
@@ -358,6 +604,16 @@ function registerIpcHandlers() {
     return client.uploadTcxActivity(payload);
   });
 
+  // Zero-setup 1-click Strava upload helper: saves .TCX to Downloads, highlights it, and opens Strava file uploader!
+  ipcMain.handle('strava:quick-file-upload', async (_evt, { defaultFileName, tcxXml }) => {
+    const downloadsDir = app.getPath('downloads');
+    const outPath = path.join(downloadsDir, defaultFileName || 'robur-pass.tcx');
+    fs.writeFileSync(outPath, tcxXml, 'utf8');
+    shell.showItemInFolder(outPath);
+    await shell.openExternal('https://www.strava.com/upload/select');
+    return { saved: true, filePath: outPath };
+  });
+
   /* ---------- Standalone Custom Workouts & History ---------- */
   ipcMain.handle('workouts:list-custom', () => storage.loadCustomWorkouts());
   ipcMain.handle('workouts:save-custom', (_evt, workout) =>
@@ -372,7 +628,7 @@ function registerIpcHandlers() {
 
   ipcMain.handle('file:import-zwo', async () => {
     const result = await dialog.showOpenDialog(mainWindow, {
-      title: 'Importera Zwift / Strukturerat .zwo-pass',
+      title: 'Importera .zwo-pass',
       filters: [{ name: 'Workout (.zwo, .xml)', extensions: ['zwo', 'xml'] }],
       properties: ['openFile'],
     });
@@ -408,6 +664,14 @@ if (hasSingleInstanceLock) {
       baseDir: path.join(app.getPath('userData'), 'robur-trainer-data'),
       cipher: safeStorage,
     });
+    const savedSession = storage.loadRoburSession();
+    roburAuth = new RoburAuthService({
+      origin: ROBUR_ORIGIN,
+      sessionCookie: savedSession.sessionCookie,
+    });
+    if (savedSession.sessionCookie) {
+      startRoburKeepAlive();
+    }
     registerIpcHandlers();
     createMainWindow();
 
@@ -418,5 +682,6 @@ if (hasSingleInstanceLock) {
 }
 
 app.on('window-all-closed', () => {
+  stopRoburKeepAlive();
   if (process.platform !== 'darwin') app.quit();
 });

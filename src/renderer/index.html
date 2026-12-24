@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:;" />
-  <title>RoburTrainer — Fristående • Wahoo KICKR • Strava • RoburformaAI</title>
+  <title>RoburTrainer — Wahoo KICKR • Puls • RoburformaAI • Strava</title>
   <link rel="stylesheet" href="./styles.css" />
 </head>
 <body>
@@ -15,7 +15,7 @@
         <span class="brand-bolt">⚡</span>
         <div>
           <div class="brand-title">RoburTrainer</div>
-          <div class="brand-sub">Fristående • Wahoo KICKR • Strava • RoburformaAI</div>
+          <div class="brand-sub">Fristående • Wahoo KICKR • RoburformaAI • Strava</div>
         </div>
       </div>
 
@@ -27,35 +27,33 @@
     </div>
 
     <div class="header-right">
-      <div class="ftp-chip" title="Din aktiva FTP">
+      <div class="ftp-chip" title="Din aktiva FTP (klicka på Profil för att ändra)">
         <span class="chip-label">FTP</span>
         <strong id="hdr-ftp-val">200 W</strong>
       </div>
 
-      <span id="badge-strava-hdr" class="integration-chip strava-chip hidden" title="Strava kopplat">
-        ● Strava
-      </span>
-      <span id="badge-robur-hdr" class="integration-chip robur-chip hidden" title="RoburformaAI kopplat">
-        ● RoburformaAI
-      </span>
-
       <button id="btn-connect-trainer" class="sensor-pill" type="button" title="Anslut Wahoo KICKR via Bluetooth">
         <span id="dot-trainer" class="status-dot offline"></span>
-        <span id="lbl-trainer">Anslut KICKR</span>
+        <span id="lbl-trainer">🚲 Anslut KICKR</span>
       </button>
 
       <button id="btn-connect-hr" class="sensor-pill" type="button" title="Anslut pulsmätare via Bluetooth">
         <span id="dot-hr" class="status-dot offline"></span>
-        <span id="lbl-hr">Anslut Puls</span>
+        <span id="lbl-hr">❤️ Anslut Puls</span>
       </button>
 
-      <button id="btn-toggle-sim" class="sensor-pill sim-pill" type="button" title="Slå på inbyggd Wahoo KICKR + pulssimulator">
+      <button id="btn-toggle-sim" class="sensor-pill sim-pill" type="button" title="Provkör utan trainer med inbyggd simulator">
         <span id="dot-sim" class="status-dot offline"></span>
         <span id="lbl-sim">Simulator: AV</span>
       </button>
 
+      <button id="btn-hdr-robur-login" class="sensor-pill robur-login-pill" type="button">
+        <span id="dot-robur-hdr" class="status-dot offline"></span>
+        <span id="lbl-robur-hdr">Logga in på RoburformaAI</span>
+      </button>
+
       <button id="btn-open-settings" class="btn btn-outline-sm" type="button">
-        ⚙ Profil & Integrationer
+        ⚙ Profil & Strava
       </button>
     </div>
   </header>
@@ -63,52 +61,52 @@
   <main class="app-main">
     <div id="toast-bar" class="toast-bar hidden" role="status"></div>
 
-    <!-- VIEW 1: WORKOUT LIBRARY (STANDALONE + OPTIONAL ROBURFORMAAI) -->
+    <!-- VIEW 1: WORKOUT LIBRARY -->
     <section id="view-library" class="view-pane active">
       <div class="planning-banner">
         <div class="planning-info">
           <div class="planning-eyebrow">
             <span id="mode-status-dot" class="status-dot online"></span>
-            <span id="mode-status-label">Fristående läge aktivt</span>
+            <span id="mode-status-label">Fristående läge</span>
           </div>
-          <h2 id="banner-heading">Träningsbibliotek & Atletprofil</h2>
+          <h2 id="banner-heading">Välj ett pass och börja trampa</h2>
           <p id="robur-readiness-line" class="muted">
-            Kör helt fristående med egna eller inbyggda pass — eller koppla valfritt mot Strava och RoburformaAI.
+            Kör direkt fristående eller logga in på ditt konto hos RoburformaAI för att hämta din träningsplan och få automatisk AI-analys efter passet.
           </p>
         </div>
         <div class="planning-actions">
-          <button id="btn-open-builder" class="btn btn-primary" type="button">
+          <button id="btn-banner-login" class="btn btn-primary" type="button">
+            🔐 Logga in på RoburformaAI
+          </button>
+          <button id="btn-sync-robur" class="btn btn-primary hidden" type="button">
+            🔄 Hämta mina pass
+          </button>
+          <button id="btn-open-builder" class="btn btn-secondary" type="button">
             + Skapa eget pass
           </button>
           <button id="btn-import-zwo" class="btn btn-secondary" type="button">
             📂 Importera .ZWO
           </button>
-          <button id="btn-sync-robur" class="btn btn-secondary hidden" type="button">
-            🔄 Synka RoburformaAI
-          </button>
-          <button id="btn-quick-integrations" class="btn btn-outline-sm" type="button">
-            🔗 Strava & RoburformaAI
-          </button>
         </div>
       </div>
 
-      <!-- Shown only when RoburformaAI is connected (zero clutter in standalone mode!) -->
+      <!-- Planned Workouts from RoburformaAI (Shown automatically once logged in) -->
       <div id="robur-plan-section" class="section-block hidden">
         <div class="section-header">
           <div>
-            <h2>Planerade pass från RoburformaAI</h2>
-            <p class="muted-sm">Kommande cykel- och konditionspass från din adaptiva 14-dagars PT-plan</p>
+            <h2>Dina planerade pass från RoburformaAI</h2>
+            <p class="muted-sm">Hämtade direkt från ditt inloggade konto</p>
           </div>
         </div>
         <div id="robur-plan-grid" class="workout-grid"></div>
       </div>
 
-      <!-- Standalone Built-in, Custom & Imported Workouts -->
+      <!-- Built-in, Custom & Imported Workouts -->
       <div class="section-block">
         <div class="section-header">
           <div>
-            <h2>Passbibliotek, Egna pass & Fri körning</h2>
-            <p class="muted-sm">Kör direkt i ERG-läge eller manuellt motståndsläge på din Wahoo KICKR</p>
+            <h2>Passbibliotek & Fri körning</h2>
+            <p class="muted-sm">Klicka på <strong>▶ Kör direkt</strong> på valfritt kort för att starta direkt, eller klicka på kortet för att se alla intervaller</p>
           </div>
           <div class="filter-toolbar">
             <input id="inp-search-workout" class="input-control search-input" type="search" placeholder="Sök pass (t.ex. Rønnestad, Sweet Spot, 2x20)..." />
@@ -134,16 +132,16 @@
         <div>
           <span id="ck-zone-badge" class="zone-pill">SWEET SPOT</span>
           <h2 id="ck-workout-title">Sweet Start 3×15</h2>
-          <p id="ck-block-subtitle" class="muted-sm">Piltangenter Upp/Ner justerar intensitet/motstånd, Space pausar.</p>
+          <p id="ck-block-subtitle" class="muted-sm">Piltangenter Upp/Ner justerar intensitet/motstånd • Space pausar.</p>
         </div>
         <div class="cockpit-top-actions">
           <div class="mode-segmented" role="group" aria-label="Styrningsläge">
             <button id="btn-mode-erg" class="seg-btn active" type="button">ERG-styrning (Watt)</button>
-            <button id="btn-mode-res" class="seg-btn" type="button">Manuellt motstånd</button>
+            <button id="btn-mode-res" class="seg-btn" type="button">Fri körning (Motstånd)</button>
           </div>
           <button id="btn-start-pause" class="btn btn-primary btn-lg" type="button">▶ Starta pass</button>
           <button id="btn-skip-block" class="btn btn-secondary" type="button">⏭ Nästa block</button>
-          <button id="btn-finish-ride" class="btn btn-danger" type="button">⏹ Avsluta & Analysera</button>
+          <button id="btn-finish-ride" class="btn btn-danger" type="button">⏹ Avsluta & Spara</button>
         </div>
       </div>
 
@@ -232,7 +230,7 @@
 
       <div class="trainer-control-bar">
         <div id="erg-controls-group" class="control-cluster">
-          <span class="cluster-label">ERG Intensitetsjustering:</span>
+          <span class="cluster-label">Intensitet:</span>
           <button class="btn btn-secondary btn-sm" data-bias="-5" type="button">-5%</button>
           <button class="btn btn-secondary btn-sm" data-bias="-1" type="button">-1%</button>
           <span id="ck-bias-readout" class="readout-pill">100%</span>
@@ -241,7 +239,7 @@
         </div>
 
         <div id="res-controls-group" class="control-cluster hidden">
-          <span class="cluster-label">Manuellt KICKR-motstånd / lutning:</span>
+          <span class="cluster-label">Motstånd:</span>
           <button class="btn btn-secondary btn-sm" data-res="-5" type="button">-5%</button>
           <button class="btn btn-secondary btn-sm" data-res="-1" type="button">-1%</button>
           <input id="inp-res-slider" type="range" min="0" max="100" value="25" />
@@ -254,17 +252,17 @@
       </div>
     </section>
 
-    <!-- VIEW 3: POST-WORKOUT ANALYSIS, STRAVA & ROBURFORMAAI SYNC & LOCAL HISTORY -->
+    <!-- VIEW 3: POST-WORKOUT ANALYSIS, STRAVA & ROBURFORMAAI -->
     <section id="view-analysis" class="view-pane">
       <div id="post-workout-container" class="analysis-layout hidden">
         <div class="analysis-hero">
           <div>
-            <span class="zone-pill">GENOMFÖRT PASS • SPARAT LOKALT</span>
+            <span class="zone-pill">PASS KLART • SPARAT PÅ DATORN</span>
             <h2 id="an-title">Passanalys</h2>
             <p id="an-coaching-headline" class="coaching-headline"></p>
           </div>
           <div class="analysis-hero-actions">
-            <button id="btn-export-tcx" class="btn btn-secondary" type="button">💾 Spara 1 Hz .TCX-fil</button>
+            <button id="btn-export-tcx" class="btn btn-secondary" type="button">💾 Spara .TCX-fil</button>
           </div>
         </div>
 
@@ -280,9 +278,9 @@
         </div>
 
         <div class="analysis-two-col">
-          <!-- Left: Local Physiological Analysis, HR Zones & Block Splits -->
+          <!-- Left: Physiological Analysis -->
           <div class="analysis-card">
-            <h3>Fysiologisk analys & Pulszoner</h3>
+            <h3>Fysiologisk sammanfattning & Pulszoner</h3>
             <ul id="an-insights-list" class="insights-list"></ul>
 
             <h4>Tid i pulszoner (Z1–Z5)</h4>
@@ -306,57 +304,123 @@
             </div>
           </div>
 
-          <!-- Right: Share / Sync Destinations (Strava + RoburformaAI + Local) -->
+          <!-- Right: Effortless 1-Click Share to RoburformaAI & Strava -->
           <div class="share-stack">
-            <!-- Destination 1: STRAVA -->
+            <div class="analysis-card">
+              <h3>Hur kändes passet?</h3>
+              <div class="rpe-quick-pills" role="group" aria-label="Snabbval känsla">
+                <button class="rpe-pill-btn" data-rpe="4" type="button">😊 Lätt (4)</button>
+                <button class="rpe-pill-btn active" data-rpe="7" type="button">💪 Lagom (7)</button>
+                <button class="rpe-pill-btn" data-rpe="8" type="button">🔥 Tufft (8)</button>
+                <button class="rpe-pill-btn" data-rpe="10" type="button">🥵 Max (10)</button>
+              </div>
+              <input id="inp-rpe" type="range" min="1" max="10" value="7" />
+              <div class="muted-xs" style="margin-top:4px;">Vald ansträngning: <strong id="lbl-rpe-val">7 — Ansträngande</strong></div>
+
+              <label class="field-label" for="inp-ride-notes">Kort kommentar (valfritt)</label>
+              <textarea id="inp-ride-notes" class="input-control" rows="2" placeholder="T.ex. Stark känsla hela vägen!"></textarea>
+            </div>
+
+            <!-- RoburformaAI Card -->
+            <div class="analysis-card upload-card">
+              <div class="dest-header">
+                <h3>⚡ Analys i RoburformaAI</h3>
+                <span id="an-robur-badge" class="muted-xs">Ej inloggad</span>
+              </div>
+              <p class="muted-sm">Skickar all effekt-, pulszons- och intervalldata till ditt konto för AI-analys.</p>
+              <button id="btn-upload-robur" class="btn btn-primary btn-block" type="button">
+                🚀 Skicka till RoburformaAI
+              </button>
+              <div id="upload-result-box" class="upload-result hidden"></div>
+            </div>
+
+            <!-- Strava Card -->
             <div class="analysis-card strava-share-card">
               <div class="dest-header">
-                <h3>🧡 Skicka pass till Strava</h3>
-                <span id="an-strava-badge" class="muted-xs">Ej kopplad</span>
+                <h3>🧡 Skicka till Strava</h3>
+                <span id="an-strava-badge" class="muted-xs">Redo</span>
               </div>
-              <p class="muted-sm">
-                Laddar upp passet som <strong>VirtualRide</strong> med sekund-för-sekund 1 Hz <code>.TCX</code> (Watt, Puls, Kadens & Distans) direkt till ditt Strava-konto.
-              </p>
-
-              <label class="field-label" for="inp-ride-notes">Beskrivning / anteckning (delas till Strava & RoburformaAI)</label>
-              <textarea id="inp-ride-notes" class="input-control" rows="2" placeholder="T.ex. Stark känsla på KICKR i sista blocket!"></textarea>
-
+              <p class="muted-sm">Dela passet med full sekund-för-sekund effekt- och pulskurva (1 Hz <code>.TCX</code>).</p>
               <button id="btn-upload-strava" class="btn btn-strava btn-block" type="button">
                 🧡 Skicka pass till Strava
               </button>
               <div id="strava-result-box" class="upload-result strava-result hidden"></div>
-            </div>
-
-            <!-- Destination 2: ROBURFORMAAI -->
-            <div class="analysis-card upload-card">
-              <div class="dest-header">
-                <h3>⚡ Skicka till RoburformaAI</h3>
-                <span id="an-robur-badge" class="muted-xs">Valfri koppling</span>
-              </div>
-              <p class="muted-sm">
-                Synkar effekt, NP, TSS, pulszoner, Pw:Hr-pulsdrift och RPE till <code>app.roburformaai.app</code> för AI-analys mot din träningsplan.
-              </p>
-
-              <label class="field-label" for="inp-rpe">Upplevd ansträngning (RPE 1–10): <strong id="lbl-rpe-val">7 — Ansträngande</strong></label>
-              <input id="inp-rpe" type="range" min="1" max="10" value="7" />
-
-              <button id="btn-upload-robur" class="btn btn-primary btn-block" type="button">
-                🚀 Skicka till app.roburformaai.app
-              </button>
-              <div id="upload-result-box" class="upload-result hidden"></div>
             </div>
           </div>
         </div>
       </div>
 
       <div class="section-block">
-        <h2>Sparade pass på denna dator (Fristående historik)</h2>
+        <h2>Tidigare pass på denna dator</h2>
         <div id="history-list" class="history-list"></div>
       </div>
     </section>
   </main>
 
-  <!-- MODAL 1: WORKOUT DETAIL PREVIEW -->
+  <!-- MODAL 1: SIMPLE ROBURFORMAAI LOGIN (Email + Password + automatic 2FA if needed!) -->
+  <div id="modal-robur-login" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal-dialog">
+      <div class="modal-topbar">
+        <h3>Konto på RoburformaAI</h3>
+        <button id="btn-close-robur-login" class="btn btn-secondary btn-sm" type="button">Stäng</button>
+      </div>
+
+      <!-- Logged-out state: simple Email + Password form -->
+      <div id="robur-logged-out-pane">
+        <p class="muted-sm" style="margin-bottom:0.9rem;">
+          Logga in med samma e-post och lösenord som på <strong>app.roburformaai.app</strong> så hämtas din träningsplan, FTP och pulszoner automatiskt.
+        </p>
+
+        <form id="form-robur-login">
+          <label class="field-label" for="inp-robur-email">E-postadress</label>
+          <input id="inp-robur-email" class="input-control" type="email" placeholder="namn@exempel.se" autocomplete="username" required />
+
+          <label class="field-label" for="inp-robur-password">Lösenord</label>
+          <input id="inp-robur-password" class="input-control" type="password" placeholder="••••••••" autocomplete="current-password" required />
+
+          <div id="robur-mfa-step" class="mfa-box hidden">
+            <label class="field-label" for="inp-robur-mfa">Tvåfaktorskod (6 siffror från din Authenticator-app)</label>
+            <input id="inp-robur-mfa" class="input-control" type="text" inputmode="numeric" maxlength="12" placeholder="123456" autocomplete="one-time-code" />
+          </div>
+
+          <div id="robur-login-error" class="login-error-box hidden"></div>
+
+          <button id="btn-submit-robur-login" class="btn btn-primary btn-lg btn-block" style="margin-top:1.1rem;" type="submit">
+            Logga in
+          </button>
+        </form>
+
+        <div class="alt-login-divider">
+          <button id="btn-open-robur-popup" class="btn-link-subtle" type="button">
+            Eller logga in direkt i RoburformaAI-webbfönster ↗
+          </button>
+        </div>
+      </div>
+
+      <!-- Logged-in state -->
+      <div id="robur-logged-in-pane" class="hidden">
+        <div class="connected-account-card">
+          <div class="connected-icon">✓</div>
+          <div>
+            <div class="muted-xs">Inloggad på app.roburformaai.app som</div>
+            <strong id="lbl-robur-account-email">namn@exempel.se</strong>
+          </div>
+        </div>
+
+        <label class="checkbox-row">
+          <input id="chk-robur-autoupload" type="checkbox" checked />
+          <span>Skicka automatiskt genomförda pass till RoburformaAI för AI-analys</span>
+        </label>
+
+        <div class="section-inline-actions" style="margin-top:1.2rem; justify-content:space-between;">
+          <button id="btn-sync-from-modal" class="btn btn-primary" type="button">🔄 Uppdatera träningsplan nu</button>
+          <button id="btn-robur-logout" class="btn btn-danger" type="button">Logga ut</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL 2: WORKOUT DETAIL PREVIEW -->
   <div id="modal-workout-detail" class="modal-backdrop hidden" role="dialog" aria-modal="true">
     <div class="modal-dialog modal-lg">
       <div class="modal-topbar">
@@ -393,18 +457,17 @@
     </div>
   </div>
 
-  <!-- MODAL 2: PROFILE, STRAVA & ROBURFORMAAI INTEGRATIONS -->
+  <!-- MODAL 3: ATHLETE PROFILE & STRAVA -->
   <div id="modal-settings" class="modal-backdrop hidden" role="dialog" aria-modal="true">
     <div class="modal-dialog modal-lg">
       <div class="modal-topbar">
-        <h3>Profil & Valfria Integrationer</h3>
+        <h3>Din Profil & Strava</h3>
         <button id="btn-close-settings" class="btn btn-secondary btn-sm" type="button">Stäng</button>
       </div>
 
-      <!-- 1. Standalone Athlete Profile -->
       <div class="settings-section">
-        <h4>1. Fristående Atletprofil (Lokalt på datorn)</h4>
-        <p class="muted-xs">Dina wattmål och 5 pulszoner (Z1–Z5) beräknas direkt från värdena nedan även utan molnkoppling.</p>
+        <h4>Atletprofil (FTP, Vikt & Puls)</h4>
+        <p class="muted-xs">Används i fristående läge (och uppdateras automatiskt om du loggar in på RoburformaAI).</p>
         <div class="settings-grid-4">
           <div>
             <label class="field-label" for="set-ftp">FTP (Watt)</label>
@@ -424,59 +487,47 @@
           </div>
         </div>
         <div class="section-inline-actions">
-          <button id="btn-save-profile-only" class="btn btn-primary btn-sm" type="button">Spara lokal profil</button>
+          <button id="btn-save-profile-only" class="btn btn-primary btn-sm" type="button">Spara profil</button>
         </div>
       </div>
 
-      <!-- 2. Strava Direct Upload Integration -->
       <div class="settings-section strava-section">
         <div class="dest-header">
-          <h4>2. Strava-koppling (Valfri — direktuppladdning av 1 Hz .TCX)</h4>
-          <span id="set-strava-status" class="muted-xs">Ej kopplad</span>
+          <h4>🧡 Strava-delning</h4>
+          <span id="set-strava-status" class="muted-xs">Snabbdelning redo</span>
         </div>
         <p class="muted-xs">
-          Skapa en API-app på <a id="lnk-strava-api" href="#">strava.com/settings/api ↗</a> (sätt <em>Authorization Callback Domain</em> till <code>127.0.0.1</code>) och klistra in Client ID & Client Secret nedan. Hemligheten krypteras med Windows DPAPI.
+          Du kan alltid skicka pass till Strava helt utan inställningar (appen skapar <code>.TCX</code>-filen och öppnar Stravas uppladdningssida med ett klick). Vill du ha helt automatisk bakgrundsuppladdning kan du koppla OAuth2 nedan:
         </p>
-        <div class="settings-grid-2">
-          <div>
-            <label class="field-label" for="set-strava-cid">Strava Client ID</label>
-            <input id="set-strava-cid" class="input-control" type="text" placeholder="T.ex. 123456" autocomplete="off" />
+        <details class="advanced-details">
+          <summary>Automatisk direktuppladdning via Strava OAuth2 (valfritt)</summary>
+          <p class="muted-xs" style="margin-top:0.5rem;">
+            På <a id="lnk-strava-api" href="#">strava.com/settings/api ↗</a> sätter du <em>Callback Domain</em> till <code>127.0.0.1</code> och fyller i dina uppgifter en gång:
+          </p>
+          <div class="settings-grid-2">
+            <div>
+              <label class="field-label" for="set-strava-cid">Client ID</label>
+              <input id="set-strava-cid" class="input-control" type="text" placeholder="T.ex. 123456" autocomplete="off" />
+            </div>
+            <div>
+              <label class="field-label" for="set-strava-secret">Client Secret</label>
+              <input id="set-strava-secret" class="input-control" type="password" placeholder="Client Secret..." autocomplete="off" />
+            </div>
           </div>
-          <div>
-            <label class="field-label" for="set-strava-secret">Strava Client Secret</label>
-            <input id="set-strava-secret" class="input-control" type="password" placeholder="Klistra in Client Secret..." autocomplete="off" />
+          <div class="section-inline-actions">
+            <button id="btn-connect-strava-oauth" class="btn btn-strava btn-sm" type="button">🧡 Logga in med Strava</button>
+            <button id="btn-disconnect-strava" class="btn btn-danger btn-sm hidden" type="button">Koppla från Strava</button>
           </div>
-        </div>
-        <div class="section-inline-actions">
-          <button id="btn-connect-strava-oauth" class="btn btn-strava btn-sm" type="button">🧡 Koppla med Strava i webbläsaren (OAuth2)</button>
-          <button id="btn-disconnect-strava" class="btn btn-danger btn-sm hidden" type="button">Koppla från Strava</button>
-        </div>
-      </div>
-
-      <!-- 3. RoburformaAI Optional Integration -->
-      <div class="settings-section">
-        <div class="dest-header">
-          <h4>3. RoburformaAI-koppling (Valfri — träningsplan & AI-analys)</h4>
-          <span id="set-robur-status" class="muted-xs">Fristående</span>
-        </div>
-        <p class="muted-xs">
-          Valfritt: klistra in din <code>hck_...</code>-nyckel från <strong>app.roburformaai.app → Profil & Konto → API & MCP</strong> (med <code>read</code> + <code>write</code>). Lämna tomt för att köra helt fristående.
-        </p>
-        <input id="set-api-key" class="input-control" type="password" placeholder="hck_..." autocomplete="off" />
-        <small id="set-key-hint" class="muted-xs"></small>
-        <div class="section-inline-actions">
-          <button id="btn-test-and-save-robur" class="btn btn-secondary btn-sm" type="button">Spara & Synka RoburformaAI</button>
-          <button id="btn-disconnect-robur" class="btn btn-danger btn-sm hidden" type="button">Koppla från (kör fristående)</button>
-        </div>
+        </details>
       </div>
     </div>
   </div>
 
-  <!-- MODAL 3: STANDALONE CUSTOM WORKOUT BUILDER -->
+  <!-- MODAL 4: CUSTOM WORKOUT BUILDER -->
   <div id="modal-builder" class="modal-backdrop hidden" role="dialog" aria-modal="true">
     <div class="modal-dialog modal-lg">
       <div class="modal-topbar">
-        <h3>Skapa eget träningspass (Fristående)</h3>
+        <h3>Skapa eget träningspass</h3>
         <button id="btn-close-builder" class="btn btn-secondary btn-sm" type="button">Avbryt</button>
       </div>
 
@@ -487,7 +538,7 @@
         </div>
         <div>
           <label class="field-label" for="bld-desc">Beskrivning (valfritt)</label>
-          <input id="bld-desc" class="input-control" type="text" placeholder="T.ex. 4x6 min tröskel på KICKR" />
+          <input id="bld-desc" class="input-control" type="text" placeholder="T.ex. 4x5 min tröskel" />
         </div>
       </div>
 
@@ -495,7 +546,7 @@
         <h4>Block i passet</h4>
         <div class="builder-add-btns">
           <button class="btn btn-secondary btn-sm" data-add-step="warmup" type="button">+ Uppvärmning</button>
-          <button class="btn btn-secondary btn-sm" data-add-step="intervals" type="button">+ Intervallset (N×)</button>
+          <button class="btn btn-secondary btn-sm" data-add-step="intervals" type="button">+ Intervaller (N×)</button>
           <button class="btn btn-secondary btn-sm" data-add-step="steady" type="button">+ Jämn effekt</button>
           <button class="btn btn-secondary btn-sm" data-add-step="cooldown" type="button">+ Nedvarvning</button>
         </div>
@@ -504,12 +555,12 @@
       <div id="bld-steps-list" class="builder-steps-list"></div>
 
       <div class="modal-footer-actions">
-        <button id="btn-save-built-workout" class="btn btn-primary" type="button">💾 Spara pass i biblioteket</button>
+        <button id="btn-save-built-workout" class="btn btn-primary" type="button">💾 Spara pass</button>
       </div>
     </div>
   </div>
 
-  <!-- MODAL 4: WINDOWS BLUETOOTH DEVICE PICKER -->
+  <!-- MODAL 5: WINDOWS BLUETOOTH PICKER -->
   <div id="modal-ble-picker" class="modal-backdrop hidden" role="dialog" aria-modal="true">
     <div class="modal-dialog">
       <div class="modal-topbar">
@@ -517,10 +568,10 @@
         <button id="btn-cancel-ble" class="btn btn-secondary btn-sm" type="button">Avbryt</button>
       </div>
       <p class="muted-sm">
-        Kontrollera att din <strong>Wahoo KICKR</strong> eller <strong>pulsmätare</strong> är påslagen och inte låst av en annan Bluetooth-app.
+        Kontrollera att din <strong>Wahoo KICKR</strong> eller <strong>pulsmätare</strong> är påslagen.
       </p>
       <div id="ble-device-list" class="ble-device-list">
-        <div class="ble-scanning-placeholder">📡 Skannar Windows Bluetooth Low Energy...</div>
+        <div class="ble-scanning-placeholder">📡 Skannar Windows Bluetooth...</div>
       </div>
     </div>
   </div>

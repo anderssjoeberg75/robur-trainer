@@ -53,11 +53,13 @@ function extractNumber(obj, paths) {
 
 export class RoburFormaClient {
   constructor({
-    apiKey,
+    apiKey = '',
+    sessionCookie = '',
     baseUrl = DEFAULT_BASE_URL,
     fetchFn = globalThis.fetch,
   } = {}) {
     this.setApiKey(apiKey);
+    this.sessionCookie = String(sessionCookie || '').trim();
     this.baseUrl = String(baseUrl || DEFAULT_BASE_URL).replace(/\/+$/, '');
     this.fetchFn = fetchFn;
   }
@@ -70,14 +72,21 @@ export class RoburFormaClient {
   }
 
   _headers() {
-    if (!this.apiKey) {
-      throw new Error('Ingen RoburformaAI API-nyckel (hck_...) är angiven.');
+    if (!this.apiKey && !this.sessionCookie) {
+      throw new Error('Du är inte inloggad på RoburformaAI ännu.');
     }
-    return {
-      Authorization: `Bearer ${this.apiKey}`,
+    const headers = {
       'Content-Type': 'application/json',
       Accept: 'application/json',
+      'Accept-Language': 'sv',
     };
+    if (this.apiKey) {
+      headers.Authorization = `Bearer ${this.apiKey}`;
+    }
+    if (this.sessionCookie) {
+      headers.Cookie = this.sessionCookie;
+    }
+    return headers;
   }
 
   async _request(path, { method = 'GET', body } = {}) {
@@ -97,7 +106,7 @@ export class RoburFormaClient {
         // ignore
       }
       throw new Error(
-        `Åtkomst nekad mot RoburformaAI (HTTP ${res.status})${detail}. Kontrollera att din hck_-nyckel är giltig och har rätt behörighet (read/write).`
+        `Din inloggning mot RoburformaAI har gått ut eller nekades (HTTP ${res.status})${detail}. Logga in på nytt med e-post och lösenord.`
       );
     }
 
