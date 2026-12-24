@@ -6,8 +6,8 @@
 **RoburTrainer** är ett fristående, installerbart **Windows-skrivbordsprogram** för inomhuscykling på **Wahoo KICKR** med **Bluetooth-pulsmätning** — byggt för att vara så enkelt som möjligt att använda:
 
 - **Kör helt fristående direkt:** 12 inbyggda cykelpass, **`▶ Kör direkt`** på alla passkort, egen passbyggare och `.ZWO`-import.
-- **Vanlig inloggning till [RoburformaAI (`app.roburformaai.app`)](https://app.roburformaai.app):** Logga in med din vanliga e-post och lösenord (stöder även 2FA) — inga API-nycklar att hantera. Träningsplanen hämtas automatiskt och genomförda pass skickas automatiskt för AI-analys när du cyklat klart.
-- **1-klicks delning till Strava:** Skicka dina pass med komplett sekund-för-sekund effekt- och pulskurva (1 Hz `.TCX`), helt utan krångliga förinställningar (eller med valfri automatisk OAuth2-koppling).
+- **Direkt autosändning utan frågor:** Har du loggat in på **[RoburformaAI (`app.roburformaai.app`)](https://app.roburformaai.app)** och/eller kopplat **Strava** skickas varje avslutat pass **automatiskt och omedelbart utan några frågor eller extra klick** till dina kopplade konton så fort du cyklat klart.
+- **Vanlig inloggning (inga API-nycklar):** Logga in på RoburformaAI med vanlig e-post och lösenord (stöder även 2FA). Träningsplanen hämtas automatiskt och efter passet görs AI-analysen direkt på ditt konto.
 
 ---
 
@@ -28,10 +28,10 @@ Styr målwatten automatiskt på din Wahoo KICKR i ERG-läge eller växla till fr
 
 ![Live ERG- och motstånds-cockpit](docs/screenshots/04-live-cockpit.png)
 
-### 4. Efteranalys med automatisk RoburformaAI-synk & Strava-delning
-Välj hur passet kändes med snabba känsloknappar (*Lätt*, *Lagom*, *Tufft*, *Max*) — är du inloggad på RoburformaAI skickas passet automatiskt för AI-analys, och med ett klick delar du det till Strava.
+### 4. Efteranalys & Automatisk synkning utan frågor
+Så fort passet avslutas skickas det omedelbart i bakgrunden till **RoburformaAI** och/eller **Strava** (1 Hz `.TCX` med komplett effekt- och pulskurva) om kontona är kopplade — helt utan bekräftelserutor.
 
-![Efteranalys samt delning till RoburformaAI och Strava](docs/screenshots/05-post-workout-analysis.png)
+![Efteranalys med automatisk synkning till RoburformaAI och Strava](docs/screenshots/05-post-workout-analysis.png)
 
 ### 5. Passdetaljer & Egen Passbyggare
 
@@ -43,9 +43,9 @@ Välj hur passet kändes med snabba känsloknappar (*Lätt*, *Lagom*, *Tufft*, *
 
 ## 📥 Installation på Windows (`.exe`)
 
-Ladda ner det senaste installationsprogrammet direkt från **[GitHub Releases (`v1.2.0`)](https://github.com/anderssjoeberg75/robur-trainer/releases/latest)**:
+Ladda ner det senaste installationsprogrammet direkt från **[GitHub Releases (`v1.2.1`)](https://github.com/anderssjoeberg75/robur-trainer/releases/latest)**:
 
-- **[Ladda ner `RoburTrainer-Setup-1.2.0.exe` (Windows x64)](https://github.com/anderssjoeberg75/robur-trainer/releases/download/v1.2.0/RoburTrainer-Setup-1.2.0.exe)**
+- **[Ladda ner `RoburTrainer-Setup-1.2.1.exe` (Windows x64)](https://github.com/anderssjoeberg75/robur-trainer/releases/download/v1.2.1/RoburTrainer-Setup-1.2.1.exe)**
 
 Installationsguiden (NSIS) installerar **RoburTrainer** som ett riktigt Windows-program med genvägar i **Start-menyn** och på **Skrivbordet**, egen appikon i aktivitetsfältet samt riktig **Avinstallerare** i Windows *Installerade appar*.
 
@@ -81,6 +81,6 @@ npm test
 npm run dist:win
 ```
 
-- `npm test` — Kör samtliga **41 enhetstester** (10 testsviter i Vitest).
+- `npm test` — Kör samtliga **45 enhetstester** (11 testsviter i Vitest).
 - `npm start` — Startar skrivbordsappen i utvecklingsläge.
-- `npm run dist:win` — Bygger Windows-installationsprogrammet i `dist\RoburTrainer-Setup-1.2.0.exe`.
+- `npm run dist:win` — Bygger Windows-installationsprogrammet i `dist\RoburTrainer-Setup-1.2.1.exe`.

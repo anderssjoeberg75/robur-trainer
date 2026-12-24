@@ -304,47 +304,44 @@
             </div>
           </div>
 
-          <!-- Right: Effortless 1-Click Share to RoburformaAI & Strava -->
+          <!-- Right: Zero-Prompt Automatic Sync Status Panel -->
           <div class="share-stack">
             <div class="analysis-card">
-              <h3>Hur kändes passet?</h3>
-              <div class="rpe-quick-pills" role="group" aria-label="Snabbval känsla">
-                <button class="rpe-pill-btn" data-rpe="4" type="button">😊 Lätt (4)</button>
-                <button class="rpe-pill-btn active" data-rpe="7" type="button">💪 Lagom (7)</button>
-                <button class="rpe-pill-btn" data-rpe="8" type="button">🔥 Tufft (8)</button>
-                <button class="rpe-pill-btn" data-rpe="10" type="button">🥵 Max (10)</button>
-              </div>
-              <input id="inp-rpe" type="range" min="1" max="10" value="7" />
-              <div class="muted-xs" style="margin-top:4px;">Vald ansträngning: <strong id="lbl-rpe-val">7 — Ansträngande</strong></div>
+              <h3>Automatisk synkning</h3>
+              <p class="muted-sm" style="margin-bottom:0.9rem;">
+                Alla kopplade tjänster tar emot ditt pass automatiskt direkt när passet avslutas — utan extra klick.
+              </p>
 
-              <label class="field-label" for="inp-ride-notes">Kort kommentar (valfritt)</label>
-              <textarea id="inp-ride-notes" class="input-control" rows="2" placeholder="T.ex. Stark känsla hela vägen!"></textarea>
-            </div>
-
-            <!-- RoburformaAI Card -->
-            <div class="analysis-card upload-card">
-              <div class="dest-header">
-                <h3>⚡ Analys i RoburformaAI</h3>
-                <span id="an-robur-badge" class="muted-xs">Ej inloggad</span>
+              <!-- RoburformaAI Auto-Sync Status -->
+              <div id="sync-row-robur" class="autosync-row">
+                <div class="autosync-head">
+                  <strong>⚡ RoburformaAI</strong>
+                  <span id="an-robur-badge" class="muted-xs">Fristående</span>
+                </div>
+                <div id="upload-result-box" class="autosync-detail muted-sm">
+                  Ej inloggad — passet är sparat lokalt på datorn.
+                </div>
+                <div class="autosync-actions">
+                  <button id="btn-retry-robur" class="btn btn-primary btn-sm hidden" type="button">Försök skicka igen</button>
+                  <button id="btn-connect-robur-after" class="btn btn-secondary btn-sm hidden" type="button">Logga in för autosynk</button>
+                </div>
               </div>
-              <p class="muted-sm">Skickar all effekt-, pulszons- och intervalldata till ditt konto för AI-analys.</p>
-              <button id="btn-upload-robur" class="btn btn-primary btn-block" type="button">
-                🚀 Skicka till RoburformaAI
-              </button>
-              <div id="upload-result-box" class="upload-result hidden"></div>
-            </div>
 
-            <!-- Strava Card -->
-            <div class="analysis-card strava-share-card">
-              <div class="dest-header">
-                <h3>🧡 Skicka till Strava</h3>
-                <span id="an-strava-badge" class="muted-xs">Redo</span>
+              <!-- Strava Auto-Sync Status -->
+              <div id="sync-row-strava" class="autosync-row strava-autosync-row">
+                <div class="autosync-head">
+                  <strong>🧡 Strava</strong>
+                  <span id="an-strava-badge" class="muted-xs">Ej kopplad</span>
+                </div>
+                <div id="strava-result-box" class="autosync-detail muted-sm">
+                  Koppla Strava under <em>Profil & Strava</em> så skickas alla framtida pass automatiskt direkt vid målgång.
+                </div>
+                <div class="autosync-actions">
+                  <button id="btn-retry-strava" class="btn btn-strava btn-sm hidden" type="button">Försök skicka igen</button>
+                  <button id="btn-connect-strava-after" class="btn btn-strava btn-sm hidden" type="button">Koppla Strava för autosynk</button>
+                  <button id="btn-manual-strava-tcx" class="btn btn-secondary btn-sm hidden" type="button">Ladda upp .TCX manuellt ↗</button>
+                </div>
               </div>
-              <p class="muted-sm">Dela passet med full sekund-för-sekund effekt- och pulskurva (1 Hz <code>.TCX</code>).</p>
-              <button id="btn-upload-strava" class="btn btn-strava btn-block" type="button">
-                🧡 Skicka pass till Strava
-              </button>
-              <div id="strava-result-box" class="upload-result strava-result hidden"></div>
             </div>
           </div>
         </div>
@@ -407,10 +404,9 @@
           </div>
         </div>
 
-        <label class="checkbox-row">
-          <input id="chk-robur-autoupload" type="checkbox" checked />
-          <span>Skicka automatiskt genomförda pass till RoburformaAI för AI-analys</span>
-        </label>
+        <p class="muted-sm">
+          ✓ Genomförda pass skickas <strong>automatiskt direkt efter avslutat pass</strong> till ditt RoburformaAI-konto för AI-analys.
+        </p>
 
         <div class="section-inline-actions" style="margin-top:1.2rem; justify-content:space-between;">
           <button id="btn-sync-from-modal" class="btn btn-primary" type="button">🔄 Uppdatera träningsplan nu</button>
@@ -493,32 +489,26 @@
 
       <div class="settings-section strava-section">
         <div class="dest-header">
-          <h4>🧡 Strava-delning</h4>
-          <span id="set-strava-status" class="muted-xs">Snabbdelning redo</span>
+          <h4>🧡 Koppla Strava (Automatisk uppladdning vid avslutat pass)</h4>
+          <span id="set-strava-status" class="muted-xs">Ej kopplad</span>
         </div>
         <p class="muted-xs">
-          Du kan alltid skicka pass till Strava helt utan inställningar (appen skapar <code>.TCX</code>-filen och öppnar Stravas uppladdningssida med ett klick). Vill du ha helt automatisk bakgrundsuppladdning kan du koppla OAuth2 nedan:
+          När Strava är kopplat skickas alla genomförda pass <strong>automatiskt direkt utan fråga</strong> som 1 Hz <code>.TCX</code> (med Watt, Puls & Kadens) så fort passet är klart. Skapa en engångskoppling via <a id="lnk-strava-api" href="#">strava.com/settings/api ↗</a> (sätt <em>Callback Domain</em> till <code>127.0.0.1</code>):
         </p>
-        <details class="advanced-details">
-          <summary>Automatisk direktuppladdning via Strava OAuth2 (valfritt)</summary>
-          <p class="muted-xs" style="margin-top:0.5rem;">
-            På <a id="lnk-strava-api" href="#">strava.com/settings/api ↗</a> sätter du <em>Callback Domain</em> till <code>127.0.0.1</code> och fyller i dina uppgifter en gång:
-          </p>
-          <div class="settings-grid-2">
-            <div>
-              <label class="field-label" for="set-strava-cid">Client ID</label>
-              <input id="set-strava-cid" class="input-control" type="text" placeholder="T.ex. 123456" autocomplete="off" />
-            </div>
-            <div>
-              <label class="field-label" for="set-strava-secret">Client Secret</label>
-              <input id="set-strava-secret" class="input-control" type="password" placeholder="Client Secret..." autocomplete="off" />
-            </div>
+        <div class="settings-grid-2">
+          <div>
+            <label class="field-label" for="set-strava-cid">Client ID</label>
+            <input id="set-strava-cid" class="input-control" type="text" placeholder="T.ex. 123456" autocomplete="off" />
           </div>
-          <div class="section-inline-actions">
-            <button id="btn-connect-strava-oauth" class="btn btn-strava btn-sm" type="button">🧡 Logga in med Strava</button>
-            <button id="btn-disconnect-strava" class="btn btn-danger btn-sm hidden" type="button">Koppla från Strava</button>
+          <div>
+            <label class="field-label" for="set-strava-secret">Client Secret</label>
+            <input id="set-strava-secret" class="input-control" type="password" placeholder="Client Secret..." autocomplete="off" />
           </div>
-        </details>
+        </div>
+        <div class="section-inline-actions">
+          <button id="btn-connect-strava-oauth" class="btn btn-strava btn-sm" type="button">🧡 Koppla Strava (OAuth2)</button>
+          <button id="btn-disconnect-strava" class="btn btn-danger btn-sm hidden" type="button">Koppla från Strava</button>
+        </div>
       </div>
     </div>
   </div>

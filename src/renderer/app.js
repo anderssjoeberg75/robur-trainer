@@ -11,6 +11,7 @@ import {
   classifyHrZoneIndex,
   exportSessionTcx,
 } from '../core/workout-analytics.js';
+import { dispatchCompletedWorkout } from '../core/auto-dispatch.js';
 import { generatePostWorkoutCoaching } from '../core/robur-api-client.js';
 import { TrainerSimulator } from '../core/simulator.js';
 import { BleHardwareManager } from './ble-hardware-manager.js';
@@ -137,11 +138,11 @@ function refreshAccountAndModeUi() {
 
   // Post-workout badges
   $('an-robur-badge').textContent = loggedIn
-    ? `✓ Inloggad (${state.settings.email})`
-    : 'Logga in för att skicka';
+    ? `✓ Autosynk aktiv (${state.settings.email})`
+    : 'Ej inloggad';
   $('an-strava-badge').textContent = hasStravaOAuth
-    ? `✓ Direktuppladdning (${state.strava.athleteName})`
-    : '1-klicks .TCX-uppladdning';
+    ? `✓ Autosynk aktiv (${state.strava.athleteName})`
+    : 'Ej kopplad';
 }
 
 /* ---------- Workout Cards (with 1-Click Direct Start!) ---------- */
@@ -266,7 +267,6 @@ function openRoburLoginModal() {
 
   if (loggedIn) {
     $('lbl-robur-account-email').textContent = state.settings.email;
-    $('chk-robur-autoupload').checked = state.settings.autoUpload !== false;
   } else {
     state.pendingMfaChallengeId = null;
     $('robur-mfa-step').classList.add('hidden');
@@ -826,9 +826,100 @@ async function finishAndAnalyzeSession() {
   await renderHistoryList();
   switchView('analysis');
 
-  // Auto-send to RoburformaAI immediately if logged in with autoUpload enabled!
-  if (state.settings.loggedIn && state.settings.autoUpload !== false) {
-    uploadLastRideToRobur();
+  // Unconditionally dispatch immediately to Strava and/or RoburformaAI without asking!
+  await runAutoDispatchForLastRide();
+}
+
+function updateRoburSyncUi(st) {
+  const box = $('upload-result-box');
+  const retryBtn = $('btn-retry-robur');
+  const connectBtn = $('btn-connect-robur-after');
+  retryBtn.classList.add('hidden');
+  connectBtn.classList.add('hidden');
+
+  if (st.status === 'sending') {
+    $('an-robur-badge').textContent = '⏳ Skickar...';
+    box.innerHTML = '⏳ Skickar passet automatiskt till <strong>app.roburformaai.app</strong>...';
+  } else if (st.status === 'sent') {
+    $('an-robur-badge').textContent = '✓ Skickat automatiskt';
+    box.innerHTML = `
+      <strong>✓ Passet är automatiskt skickat till RoburformaAI!</strong>${st.data?.activity_id ? ` (ID: <code>${st.data.activity_id}</code>)` : ''}<br/>
+      <a href="#" id="lnk-open-robur-after">Öppna AI-analysen på app.roburformaai.app ↗</a>
+    `;
+    box.querySelector('#lnk-open-robur-after')?.addEventListener('click', (e) => {
+      e.preventDefault();
+      window.roburDesktop.openExternal('https://app.roburformaai.app');
+    });
+  } else if (st.status === 'error') {
+    $('an-robur-badge').textContent = '⚠ Fel vid sändning';
+    box.textContent = `Kunde inte skicka automatiskt: ${st.error}`;
+    retryBtn.classList.remove('hidden');
+  } else {
+    $('an-robur-badge').textContent = 'Fristående';
+    box.textContent = 'Ej inloggad på RoburformaAI — passet är sparat lokalt på datorn.';
+    connectBtn.classList.remove('hidden');
+  }
+}
+
+function updateStravaSyncUi(st) {
+  const box = $('strava-result-box');
+  const retryBtn = $('btn-retry-strava');
+  const connectBtn = $('btn-connect-strava-after');
+  const manualBtn = $('btn-manual-strava-tcx');
+  retryBtn.classList.add('hidden');
+  connectBtn.classList.add('hidden');
+  manualBtn.classList.add('hidden');
+
+  if (st.status === 'sending') {
+    $('an-strava-badge').textContent = '⏳ Skickar...';
+    box.innerHTML = '⏳ Laddar upp 1 Hz <code>.TCX</code> automatiskt till <strong>Strava</strong>...';
+  } else if (st.status === 'sent') {
+    $('an-strava-badge').textContent = '✓ Skickat automatiskt';
+    box.innerHTML = `
+      <strong>✓ Passet är automatiskt uppladdat till Strava!</strong><br/>
+      <a href="#" id="lnk-open-strava-activity">Öppna passet på Strava ↗</a>
+    `;
+    box.querySelector('#lnk-open-strava-activity')?.addEventListener('click', (e) => {
+      e.preventDefault();
+      window.roburDesktop.openExternal(st.data.activityUrl);
+    });
+  } else if (st.status === 'error') {
+    $('an-strava-badge').textContent = '⚠ Fel vid sändning';
+    box.textContent = `Kunde inte skicka till Strava: ${st.error}`;
+    retryBtn.classList.remove('hidden');
+    manualBtn.classList.remove('hidden');
+  } else {
+    $('an-strava-badge').textContent = 'Ej kopplad';
+    box.textContent = 'Koppla Strava så skickas alla pass automatiskt direkt vid avslutat pass.';
+    connectBtn.classList.remove('hidden');
+    manualBtn.classList.remove('hidden');
+  }
+}
+
+async function runAutoDispatchForLastRide({ forceRoburOnly = false, forceStravaOnly = false } = {}) {
+  if (!state.lastCompleted) return;
+  const doRobur = forceStravaOnly ? false : Boolean(state.settings.loggedIn);
+  const doStrava = forceRoburOnly ? false : Boolean(state.strava.connected);
+
+  const res = await dispatchCompletedWorkout({
+    completedRide: state.lastCompleted,
+    roburConnected: doRobur,
+    stravaConnected: doStrava,
+    uploadRoburFn: (payload) => window.roburDesktop.uploadCompletedWorkout(payload),
+    uploadStravaFn: (payload) => window.roburDesktop.uploadStravaTcx(payload),
+    onRoburState: (st) => {
+      if (!forceStravaOnly) updateRoburSyncUi(st);
+    },
+    onStravaState: (st) => {
+      if (!forceRoburOnly) updateStravaSyncUi(st);
+    },
+  });
+
+  const sentTargets = [];
+  if (res.robur.status === 'sent') sentTargets.push('RoburformaAI');
+  if (res.strava.status === 'sent') sentTargets.push('Strava');
+  if (sentTargets.length > 0) {
+    showToast(`Passet skickades automatiskt till ${sentTargets.join(' & ')}!`);
   }
 }
 
@@ -892,120 +983,22 @@ function renderPostWorkoutAnalysis() {
     tbody.appendChild(tr);
   });
 
-  $('strava-result-box').classList.add('hidden');
-  $('btn-upload-strava').disabled = false;
-  $('btn-upload-strava').textContent = '🧡 Skicka pass till Strava';
-
-  $('upload-result-box').classList.add('hidden');
-  $('btn-upload-robur').disabled = false;
-  $('btn-upload-robur').textContent = state.settings.loggedIn
-    ? '🚀 Skicka till RoburformaAI'
-    : '🔐 Logga in & skicka till RoburformaAI';
   refreshAccountAndModeUi();
 }
 
-async function uploadLastRideToStrava() {
+async function manualStravaTcxFallback() {
   if (!state.lastCompleted) return;
   const tcxXml = exportSessionTcx(state.lastCompleted);
-
-  // Zero-setup path if OAuth2 isn't configured: 1-click saves .TCX, opens folder + Strava upload!
-  if (!state.strava.connected) {
-    const slug = state.lastCompleted.workoutTitle
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, '-')
-      .replace(/^-|-$/g, '');
-    const fileName = `${new Date().toISOString().slice(0, 10)}-${slug || 'kickr-pass'}.tcx`;
-    const res = await window.roburDesktop.quickStravaFileUpload({
-      defaultFileName: fileName,
-      tcxXml,
-    });
-    const box = $('strava-result-box');
-    box.classList.remove('hidden');
-    box.innerHTML = `
-      <strong>✓ .TCX-filen är klar & Strava öppnades!</strong><br/>
-      Dra bara in den markerade filen (<code>${fileName}</code>) i webbläsaren så får du hela effekt- och pulskurvan på Strava.
-    `;
-    if (res?.saved) showToast('Sparade .TCX och öppnade Strava uppladdning!');
-    return;
-  }
-
-  // Automatic OAuth2 direct background upload
-  const btn = $('btn-upload-strava');
-  btn.disabled = true;
-  btn.textContent = '⏳ Skickar direkt till Strava...';
-
-  try {
-    const s = state.lastCompleted.summary;
-    const userNote = $('inp-ride-notes').value.trim();
-    const autoSummary = `RoburTrainer (Wahoo KICKR) • NP ${s.normalizedPowerWatts} W • Snitt ${s.avgPowerWatts} W • TSS ${s.tss}${s.avgHrBpm ? ` • Snittpuls ${s.avgHrBpm} bpm` : ''}`;
-    const description = userNote ? `${userNote}\n\n${autoSummary}` : autoSummary;
-
-    const result = await window.roburDesktop.uploadStravaTcx({
-      tcxXml,
-      name: state.lastCompleted.workoutTitle,
-      description,
-      externalId: `${state.lastCompleted.id}.tcx`,
-    });
-
-    const box = $('strava-result-box');
-    box.classList.remove('hidden');
-    box.innerHTML = `
-      <strong>✓ Uppladdat till Strava!</strong><br/>
-      <a href="#" id="lnk-open-strava-activity">Öppna passet på Strava ↗</a>
-    `;
-    box.querySelector('#lnk-open-strava-activity')?.addEventListener('click', (e) => {
-      e.preventDefault();
-      window.roburDesktop.openExternal(result.activityUrl);
-    });
-    btn.textContent = '✓ Uppladdat till Strava';
-    showToast('Passet är uppladdat till Strava!');
-  } catch (err) {
-    btn.disabled = false;
-    btn.textContent = '🧡 Försök skicka till Strava igen';
-    showToast(err.message || 'Strava-uppladdningen misslyckades.', true);
-  }
-}
-
-async function uploadLastRideToRobur() {
-  if (!state.lastCompleted) return;
-  if (!state.settings.loggedIn) {
-    openRoburLoginModal();
-    return;
-  }
-
-  const btn = $('btn-upload-robur');
-  btn.disabled = true;
-  btn.textContent = '⏳ Skickar till RoburformaAI...';
-
-  try {
-    const rpe = Number($('inp-rpe').value) || 7;
-    const userComment = $('inp-ride-notes').value;
-    const res = await window.roburDesktop.uploadCompletedWorkout({
-      summary: state.lastCompleted.summary,
-      workoutTitle: state.lastCompleted.workoutTitle,
-      rpe,
-      userComment,
-      date: new Date().toISOString().slice(0, 10),
-    });
-
-    const box = $('upload-result-box');
-    box.classList.remove('hidden');
-    box.innerHTML = `
-      <strong>✓ Skickat till ditt RoburformaAI-konto!</strong>${res?.activity_id ? ` (ID: <code>${res.activity_id}</code>)` : ''}<br/>
-      <a href="#" id="lnk-open-robur-after" style="color:#6ee7b7;font-weight:700;">Öppna AI-analysen på app.roburformaai.app ↗</a>
-    `;
-    box.querySelector('#lnk-open-robur-after')?.addEventListener('click', (e) => {
-      e.preventDefault();
-      window.roburDesktop.openExternal('https://app.roburformaai.app');
-    });
-
-    btn.textContent = '✓ Skickat till RoburformaAI';
-    showToast('Passet är skickat till RoburformaAI!');
-  } catch (err) {
-    btn.disabled = false;
-    btn.textContent = '🚀 Försök skicka igen';
-    showToast(err.message || 'Kunde inte skicka passet.', true);
-  }
+  const slug = state.lastCompleted.workoutTitle
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-|-$/g, '');
+  const fileName = `${new Date().toISOString().slice(0, 10)}-${slug || 'kickr-pass'}.tcx`;
+  await window.roburDesktop.quickStravaFileUpload({
+    defaultFileName: fileName,
+    tcxXml,
+  });
+  showToast('Sparade .TCX och öppnade Strava!');
 }
 
 async function renderHistoryList() {
@@ -1193,11 +1186,6 @@ async function initApp() {
     } catch {
       // closed window
     }
-  });
-
-  $('chk-robur-autoupload').addEventListener('change', async (e) => {
-    const st = await window.roburDesktop.setRoburAutoUpload(e.target.checked);
-    state.settings.autoUpload = st.autoUpload;
   });
 
   $('btn-sync-from-modal').addEventListener('click', async () => {
@@ -1398,23 +1386,16 @@ async function initApp() {
     refreshCockpitUi();
   });
 
-  // Post-workout RPE Quick Pills & Uploads
-  const syncRpeUi = (val) => {
-    const v = Number(val);
-    $('inp-rpe').value = String(v);
-    $('lbl-rpe-val').textContent = RPE_LABELS[v] || String(v);
-    document.querySelectorAll('.rpe-pill-btn').forEach((b) => {
-      b.classList.toggle('active', Number(b.dataset.rpe) === v);
-    });
-  };
-
-  document.querySelectorAll('.rpe-pill-btn').forEach((b) => {
-    b.addEventListener('click', () => syncRpeUi(b.dataset.rpe));
-  });
-  $('inp-rpe').addEventListener('input', (e) => syncRpeUi(e.target.value));
-
-  $('btn-upload-strava').addEventListener('click', uploadLastRideToStrava);
-  $('btn-upload-robur').addEventListener('click', uploadLastRideToRobur);
+  // Post-workout retry & connect shortcuts (if user connects AFTER finishing a ride, dispatch immediately!)
+  $('btn-retry-robur').addEventListener('click', () =>
+    runAutoDispatchForLastRide({ forceRoburOnly: true })
+  );
+  $('btn-retry-strava').addEventListener('click', () =>
+    runAutoDispatchForLastRide({ forceStravaOnly: true })
+  );
+  $('btn-connect-robur-after').addEventListener('click', openRoburLoginModal);
+  $('btn-connect-strava-after').addEventListener('click', openSettingsModal);
+  $('btn-manual-strava-tcx').addEventListener('click', manualStravaTcxFallback);
 
   $('btn-export-tcx').addEventListener('click', async () => {
     if (!state.lastCompleted) return;
