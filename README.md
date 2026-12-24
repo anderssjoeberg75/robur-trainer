@@ -21,19 +21,27 @@ Fristående Windows-skrivbordsapp för inomhuscykling som kopplar ihop **Wahoo K
   - Inbyggd **fysik- och pulssimulator** för att testa pass och UI utan inkopplad trainer.
   - Importera **`.zwo`-pass** (Zwift Workout XML) och exportera genomförda pass som **1 Hz `.tcx`** (med watt, puls, kadens och distans för Garmin/Strava).
 
-## Snabbstart (Windows)
+## Installation på Windows (.exe)
+
+Ladda ner och kör installationsprogrammet **`RoburTrainer-Setup-1.0.0.exe`** direkt från **[GitHub Releases](https://github.com/anderssjoeberg75/robur-trainer/releases)**:
+
+1. Kör **`RoburTrainer-Setup-1.0.0.exe`** och välj installationsmapp.
+2. Installationsguiden (NSIS) installerar **RoburTrainer** som ett riktigt Windows-program med:
+   - Genväg i **Start-menyn** och på **Skrivbordet**,
+   - Egen appikon i aktivitetsfältet (`AppUserModelId`),
+   - Single-instance-skydd och fullständig **Avinstallerare** under *Inställningar → Appar → Installerade appar*.
+
+## Utveckling & Bygge från källkod (Windows)
 
 ```powershell
 git clone https://github.com/anderssjoeberg75/robur-trainer.git
 cd robur-trainer
 npm install
 npm test
-npm start
+npm run dist:win
 ```
 
-*(Om `npm` v11 blockerar postinstall-skript för Electron/esbuild, kör `npm install-scripts approve electron esbuild` eller `node node_modules/electron/install.js`.)*
-
-Du kan även starta appen direkt genom att dubbelklicka på `Starta-RoburTrainer.cmd`.
+Det färdiga installationsprogrammet skapas i `dist\RoburTrainer-Setup-1.0.0.exe` (och den uppackade appen i `dist\win-unpacked\RoburTrainer.exe`). Under utveckling kan du även köra `npm start`.
 
 ## Kortkommandon i Cockpit
 

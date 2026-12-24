@@ -10,6 +10,7 @@ import {
   shell,
 } from 'electron';
 import { AppStorage } from './storage.js';
+import { configureWindowsDesktopIdentity } from './windows-desktop.js';
 import { RoburFormaClient } from '../core/robur-api-client.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -23,7 +24,10 @@ let mainWindow = null;
 let storage = null;
 let pendingBleCallback = null;
 
+const hasSingleInstanceLock = configureWindowsDesktopIdentity(app, () => mainWindow);
+
 function createMainWindow() {
+  const iconPath = path.join(__dirname, '..', 'renderer', 'icon.png');
   mainWindow = new BrowserWindow({
     width: 1380,
     height: 900,
@@ -31,6 +35,7 @@ function createMainWindow() {
     minHeight: 700,
     backgroundColor: '#0b101b',
     title: 'RoburTrainer — Wahoo KICKR & RoburformaAI',
+    icon: fs.existsSync(iconPath) ? iconPath : undefined,
     autoHideMenuBar: true,
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
@@ -216,18 +221,20 @@ function registerIpcHandlers() {
   });
 }
 
-app.whenReady().then(() => {
-  storage = new AppStorage({
-    baseDir: path.join(app.getPath('userData'), 'robur-trainer-data'),
-    cipher: safeStorage,
-  });
-  registerIpcHandlers();
-  createMainWindow();
+if (hasSingleInstanceLock) {
+  app.whenReady().then(() => {
+    storage = new AppStorage({
+      baseDir: path.join(app.getPath('userData'), 'robur-trainer-data'),
+      cipher: safeStorage,
+    });
+    registerIpcHandlers();
+    createMainWindow();
 
-  app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) createMainWindow();
+    app.on('activate', () => {
+      if (BrowserWindow.getAllWindows().length === 0) createMainWindow();
+    });
   });
-});
+}
 
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit();

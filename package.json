@@ -1,16 +1,57 @@
 {
   "name": "robur-trainer",
   "version": "1.0.0",
-  "description": "Windows desktop cycling trainer app for Wahoo KICKR, BLE Heart Rate, and RoburformaAI",
+  "description": "Fristående Windows-app för Wahoo KICKR, Bluetooth-puls och RoburformaAI",
+  "author": "Anders Sjöberg",
+  "license": "MIT",
   "main": "src/main/main.js",
   "type": "module",
   "scripts": {
     "start": "node scripts/launch.js",
     "test": "vitest run",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "build:icon": "node scripts/generate-icon.js",
+    "dist:win": "node scripts/generate-icon.js && electron-builder --win nsis --x64"
+  },
+  "build": {
+    "appId": "app.roburformaai.roburtrainer",
+    "productName": "RoburTrainer",
+    "copyright": "Copyright © 2026 RoburformaAI",
+    "asar": true,
+    "directories": {
+      "buildResources": "build",
+      "output": "dist"
+    },
+    "files": [
+      "src/**/*",
+      "package.json"
+    ],
+    "win": {
+      "icon": "build/icon.ico",
+      "artifactName": "${productName}-Setup-${version}.${ext}",
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "RoburTrainer",
+      "uninstallDisplayName": "RoburTrainer (Wahoo KICKR & RoburformaAI)",
+      "runAfterFinish": true
+    }
   },
   "devDependencies": {
     "electron": "^35.0.0",
+    "electron-builder": "^26.0.12",
     "vitest": "^3.0.0"
   }
 }
