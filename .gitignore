@@ -1,0 +1,11 @@
+node_modules/
+dist/
+out/
+coverage/
+*.log
+settings.json
+ride-history.json
+.env
+.env.*
+.DS_Store
+Thumbs.db

@@ -1,0 +1,16 @@
+{
+  "name": "robur-trainer",
+  "version": "1.0.0",
+  "description": "Windows desktop cycling trainer app for Wahoo KICKR, BLE Heart Rate, and RoburformaAI",
+  "main": "src/main/main.js",
+  "type": "module",
+  "scripts": {
+    "start": "node scripts/launch.js",
+    "test": "vitest run",
+    "test:watch": "vitest"
+  },
+  "devDependencies": {
+    "electron": "^35.0.0",
+    "vitest": "^3.0.0"
+  }
+}
