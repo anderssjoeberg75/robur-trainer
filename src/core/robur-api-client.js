@@ -1,7 +1,14 @@
 import { normalizeRoburPlannedWorkout } from './workout-parser.js';
 import { formatRoburActivityPayload } from './workout-analytics.js';
+import { localDateString } from './format.js';
 
 const DEFAULT_BASE_URL = 'https://app.roburformaai.app/api/v1/external';
+
+function timeoutSignal(ms = 30_000) {
+  return typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
+    ? AbortSignal.timeout(ms)
+    : undefined;
+}
 
 function buildDefaultHrZones(maxHr = 186, restingHr = 55) {
   const reserve = Math.max(40, maxHr - restingHr);
@@ -25,6 +32,16 @@ function isCyclingOrEnduranceSession(item) {
     item.sport || item.activity_type || item.type || item.category || ''
   ).toLowerCase();
   const title = String(item.title || item.name || '').toLowerCase();
+
+  // Reject non-cycling endurance sports first (#27: running, swimming, rowing, skiing, walking)
+  if (
+    /run|löp|jogg|swim|sim(ning|pass)?\b|walk|promenad|hik|vandr|row|rodd|\bski|skid/.test(
+      kind
+    )
+  ) {
+    return false;
+  }
+
   if (
     /strength|styrk|gym|hevy|yoga|mobility|rörlighet|pilates|stretching/.test(
       `${kind} ${title}`
@@ -32,7 +49,16 @@ function isCyclingOrEnduranceSession(item) {
   ) {
     return false;
   }
-  if (!kind) return true;
+
+  if (!kind) {
+    if (
+      /\b(löpning|löppass|running|simning|simpass|swimming|roddpass)\b/.test(title)
+    ) {
+      return false;
+    }
+    return true;
+  }
+
   return /cycl|bike|ride|cykel|spin|trainer|zwift|virtual|cardio|endurance|kondition|vo2|threshold/.test(
     `${kind} ${title}`
   );
@@ -89,13 +115,24 @@ export class RoburFormaClient {
     return headers;
   }
 
-  async _request(path, { method = 'GET', body } = {}) {
+  async _request(path, { method = 'GET', body, timeoutMs = 30_000 } = {}) {
     const url = `${this.baseUrl}${path}`;
-    const res = await this.fetchFn(url, {
-      method,
-      headers: this._headers(),
-      body: body ? JSON.stringify(body) : undefined,
-    });
+    let res;
+    try {
+      res = await this.fetchFn(url, {
+        method,
+        headers: this._headers(),
+        body: body ? JSON.stringify(body) : undefined,
+        signal: timeoutSignal(timeoutMs),
+      });
+    } catch (err) {
+      if (err?.name === 'TimeoutError' || err?.name === 'AbortError') {
+        throw new Error(
+          'Anslutningen till RoburformaAI tog för lång tid (timeout). Kontrollera din internetanslutning.'
+        );
+      }
+      throw err;
+    }
 
     if (res.status === 401 || res.status === 403) {
       let detail = '';
@@ -133,46 +170,64 @@ export class RoburFormaClient {
     };
   }
 
-  async syncAthleteAndWorkouts({ days = 14, fallbackFtp = 200 } = {}) {
+  async syncAthleteAndWorkouts({
+    days = 14,
+    fallbackFtp = 200,
+    fallbackProfile = {},
+  } = {}) {
+    const fbFtp = Number(fallbackProfile.ftpWatts) || Number(fallbackFtp) || 200;
+    const fbWeight = Number(fallbackProfile.weightKg) || 78;
+    const fbMaxHr = Number(fallbackProfile.maxHr) || 186;
+    const fbRestingHr = Number(fallbackProfile.restingHr) || 55;
+
     const [profileRes, hrRes, planRes, summaryRes] = await Promise.all([
       this._request('/profile'),
-      this._request('/heart-rate-zones'),
+      this._request('/heart-rate-zones').catch(() => ({ ok: false, status: 0 })),
       this._request(`/training-plan?days=${Math.max(1, Math.min(28, days))}`),
-      this._request('/summary?days=7'),
+      this._request('/summary?days=7').catch(() => ({ ok: false, status: 0 })),
     ]);
 
-    const profileData = profileRes.ok ? await profileRes.json() : {};
-    const hrData = hrRes.ok ? await hrRes.json() : {};
-    const planData = planRes.ok ? await planRes.json() : {};
-    const summaryData = summaryRes.ok ? await summaryRes.json() : {};
+    if (!profileRes.ok) {
+      throw new Error(
+        `Kunde inte synka atletprofil från RoburformaAI (HTTP ${profileRes.status}). Din lokala profil har behållits.`
+      );
+    }
+    if (!planRes.ok) {
+      throw new Error(
+        `Kunde inte hämta träningsplan från RoburformaAI (HTTP ${planRes.status}).`
+      );
+    }
 
-    const ftpWatts =
-      extractNumber(profileData, [
-        'cycling_ftp',
-        'ftp',
-        'cycling_ftp_w',
-        'profile.cycling_ftp',
-        'profile.ftp',
-        'biometrics.cycling_ftp',
-        'biometrics.ftp',
-      ]) || fallbackFtp;
+    const profileData = await profileRes.json();
+    const hrData = hrRes.ok ? await hrRes.json().catch(() => ({})) : {};
+    const planData = await planRes.json();
+    const summaryData = summaryRes.ok ? await summaryRes.json().catch(() => ({})) : {};
 
-    const weightKg =
-      extractNumber(profileData, [
-        'weight_kg',
-        'profile.weight_kg',
-        'biometrics.weight_kg',
-      ]) || 78;
-
-    const maxHr =
+    const remoteFtp = extractNumber(profileData, [
+      'cycling_ftp',
+      'ftp',
+      'cycling_ftp_w',
+      'profile.cycling_ftp',
+      'profile.ftp',
+      'biometrics.cycling_ftp',
+      'biometrics.ftp',
+    ]);
+    const remoteWeight = extractNumber(profileData, [
+      'weight_kg',
+      'profile.weight_kg',
+      'biometrics.weight_kg',
+    ]);
+    const remoteMaxHr =
       extractNumber(hrData, ['max_hr', 'maxHr']) ||
-      extractNumber(profileData, ['max_hr', 'profile.max_hr']) ||
-      186;
-
-    const restingHr =
+      extractNumber(profileData, ['max_hr', 'profile.max_hr']);
+    const remoteRestingHr =
       extractNumber(hrData, ['resting_hr', 'restingHr']) ||
-      extractNumber(profileData, ['resting_hr', 'profile.resting_hr']) ||
-      55;
+      extractNumber(profileData, ['resting_hr', 'profile.resting_hr']);
+
+    const ftpWatts = remoteFtp || fbFtp;
+    const weightKg = remoteWeight || fbWeight;
+    const maxHr = remoteMaxHr || fbMaxHr;
+    const restingHr = remoteRestingHr || fbRestingHr;
 
     const rawZones = Array.isArray(hrData.zones)
       ? hrData.zones
@@ -218,12 +273,14 @@ export class RoburFormaClient {
       restingHr: extractNumber(latestDay, ['resting_hr', 'rhr']) || restingHr,
       bodyBattery: extractNumber(latestDay, ['body_battery', 'readiness_score']),
       sleepHours: extractNumber(latestDay, ['sleep_hours', 'sleep_duration_hours']),
+      warning: !summaryRes.ok,
     };
 
     const goal =
       profileData?.profile?.primary_goal ||
       profileData?.primary_goal ||
       profileData?.goal ||
+      fallbackProfile.primaryGoal ||
       null;
 
     return {
@@ -234,8 +291,15 @@ export class RoburFormaClient {
         restingHr,
         primaryGoal: goal,
       },
+      providedFields: {
+        ftpWatts: Boolean(remoteFtp),
+        weightKg: Boolean(remoteWeight),
+        maxHr: Boolean(remoteMaxHr),
+        restingHr: Boolean(remoteRestingHr),
+      },
       hrZones,
       readiness,
+      readinessWarning: !summaryRes.ok,
       plannedWorkouts,
     };
   }
@@ -245,7 +309,7 @@ export class RoburFormaClient {
     workoutTitle,
     rpe = 7,
     userComment = '',
-    date = new Date().toISOString().slice(0, 10),
+    date = localDateString(),
   }) {
     const { strict, extended } = formatRoburActivityPayload({
       summary,
@@ -258,12 +322,14 @@ export class RoburFormaClient {
     let res = await this._request('/activities', {
       method: 'POST',
       body: extended,
+      timeoutMs: 45_000,
     });
 
     if (res.status === 422 || res.status === 400) {
       res = await this._request('/activities', {
         method: 'POST',
         body: strict,
+        timeoutMs: 45_000,
       });
     }
 

@@ -1,8 +1,9 @@
 import { POWER_ZONES, classifyPowerZone } from './workout-parser.js';
+import { localDateString } from './format.js';
 
 /**
  * Post-workout physiological analyzer, RoburformaAI payload formatter,
- * and Garmin/Strava-compatible 1 Hz .tcx XML exporter.
+ * and Garmin/Strava-compatible 1 Hz .tcx XML exporter (XSD-valid with pause track splitting).
  */
 
 export function computeNormalizedPower(powerSeries) {
@@ -34,7 +35,7 @@ export function classifyHrZoneIndex(bpm, hrZones = []) {
     const z = hrZones[i];
     const max = Number(z.max_bpm ?? z.max ?? z.high ?? Infinity);
     if (bpm <= max || i === hrZones.length - 1) {
-      return i; // 0..4 for Z1..Z5
+      return i;
     }
   }
   return hrZones.length - 1;
@@ -80,9 +81,8 @@ export function analyzeCompletedSession({
     .map((s) => s.cadenceRpm)
     .filter((c) => c != null && c > 0);
 
-  const totalJoules = powers.reduce((a, b) => a + b, 0); // 1 Hz samples => sum(W * 1s) = J
+  const totalJoules = powers.reduce((a, b) => a + b, 0);
   const workKj = Math.round(totalJoules / 1000);
-  // Gross metabolic efficiency ~23.9% => 1 kJ mechanical work ≈ 1.0 kcal burned
   const caloriesKcal = Math.max(1, Math.round(workKj * 1.02));
 
   const avgPowerWatts = Math.round(totalJoules / durationSec);
@@ -117,7 +117,6 @@ export function analyzeCompletedSession({
     }
   }
 
-  // Aerobic decoupling (Pw:Hr drift %) between first half and second half
   let aerobicDecouplingPct = null;
   const paired = samples.filter((s) => s.powerWatts > 20 && s.heartRateBpm > 60);
   if (paired.length >= 40) {
@@ -140,7 +139,6 @@ export function analyzeCompletedSession({
       ? Number((avgPowerWatts / avgHrBpm).toFixed(2))
       : null;
 
-  // Per-block interval compliance splits
   const blockSplits = [];
   if (workout?.blocks) {
     for (const b of workout.blocks) {
@@ -216,7 +214,7 @@ export function formatRoburActivityPayload({
   workoutTitle = 'Trainerpass (Wahoo KICKR)',
   rpe = 7,
   userComment = '',
-  date = new Date().toISOString().slice(0, 10),
+  date = localDateString(),
 }) {
   const lines = [
     `[RoburTrainer • Wahoo KICKR] ${workoutTitle}`,
@@ -288,6 +286,7 @@ export function formatRoburActivityPayload({
 
 function escapeXml(str) {
   return String(str || '')
+    .replace(/[\x00-\x08\x0B\x0C\x0E-\x1F]/g, '')
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
@@ -301,15 +300,30 @@ export function exportSessionTcx({
   startedAtIso = new Date().toISOString(),
 }) {
   const startMs = Date.parse(startedAtIso) || Date.now();
-  const trackpoints = samples
-    .map((s) => {
-      const tIso = new Date(startMs + s.elapsedSec * 1000).toISOString();
-      const hrXml = s.heartRateBpm
-        ? `<HeartRateBpm><Value>${s.heartRateBpm}</Value></HeartRateBpm>`
-        : '';
-      const cadXml = s.cadenceRpm != null ? `<Cadence>${s.cadenceRpm}</Cadence>` : '';
-      const speedMps = ((s.speedKmh || 0) / 3.6).toFixed(2);
-      return `          <Trackpoint>
+  const tracks = [];
+  let currentTrackPoints = [];
+  let prevMs = null;
+
+  samples.forEach((s, idx) => {
+    const rawMs = s.timestampIso ? Date.parse(s.timestampIso) : NaN;
+    const baseMs = Number.isFinite(rawMs) ? rawMs : startMs + (idx + 1) * 1000;
+    const pointMs = prevMs != null ? Math.max(prevMs + 1, baseMs) : baseMs;
+
+    // Split into a new <Track> when a pause gap > 5.5s occurred (#21)
+    if (prevMs != null && pointMs - prevMs > 5500 && currentTrackPoints.length > 0) {
+      tracks.push(currentTrackPoints);
+      currentTrackPoints = [];
+    }
+    prevMs = pointMs;
+
+    const tIso = new Date(pointMs).toISOString();
+    const hrXml = s.heartRateBpm
+      ? `<HeartRateBpm><Value>${s.heartRateBpm}</Value></HeartRateBpm>`
+      : '';
+    const cadXml = s.cadenceRpm != null ? `<Cadence>${s.cadenceRpm}</Cadence>` : '';
+    const speedMps = ((s.speedKmh || 0) / 3.6).toFixed(2);
+
+    currentTrackPoints.push(`          <Trackpoint>
             <Time>${tIso}</Time>
             <DistanceMeters>${(s.distanceMeters || 0).toFixed(1)}</DistanceMeters>
             ${hrXml}
@@ -320,9 +334,17 @@ export function exportSessionTcx({
                 <Watts>${s.powerWatts || 0}</Watts>
               </TPX>
             </Extensions>
-          </Trackpoint>`;
-    })
-    .join('\n');
+          </Trackpoint>`);
+  });
+
+  if (currentTrackPoints.length > 0) {
+    tracks.push(currentTrackPoints);
+  }
+
+  const tracksXml =
+    tracks.length > 0
+      ? tracks.map((pts) => `        <Track>\n${pts.join('\n')}\n        </Track>`).join('\n')
+      : '        <Track />';
 
   return `<?xml version="1.0" encoding="UTF-8"?>
 <TrainingCenterDatabase
@@ -331,7 +353,6 @@ export function exportSessionTcx({
   <Activities>
     <Activity Sport="Biking">
       <Id>${escapeXml(startedAtIso)}</Id>
-      <Notes>${escapeXml(workoutTitle)}</Notes>
       <Lap StartTime="${escapeXml(startedAtIso)}">
         <TotalTimeSeconds>${summary.durationSec}</TotalTimeSeconds>
         <DistanceMeters>${summary.distanceMeters}</DistanceMeters>
@@ -340,10 +361,9 @@ export function exportSessionTcx({
         ${summary.maxHrBpm ? `<MaximumHeartRateBpm><Value>${summary.maxHrBpm}</Value></MaximumHeartRateBpm>` : ''}
         <Intensity>Active</Intensity>
         <TriggerMethod>Manual</TriggerMethod>
-        <Track>
-${trackpoints}
-        </Track>
+${tracksXml}
       </Lap>
+      <Notes>${escapeXml(workoutTitle)}</Notes>
     </Activity>
   </Activities>
 </TrainingCenterDatabase>`;

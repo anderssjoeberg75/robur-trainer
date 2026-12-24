@@ -5,6 +5,12 @@
 
 const DEFAULT_ORIGIN = 'https://app.roburformaai.app';
 
+function timeoutSignal(ms = 30_000) {
+  return typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
+    ? AbortSignal.timeout(ms)
+    : undefined;
+}
+
 function extractSessionCookie(headers) {
   if (!headers) return '';
   let setCookies = [];
@@ -30,7 +36,7 @@ function estimateMaxHrFromBirthDate(birthDateIso) {
   return Math.round(208 - 0.7 * age);
 }
 
-function normalizeUserPayload(data = {}, fallbackFtp = 200) {
+function normalizeUserPayload(data = {}, fallbackFtp = 200, fallbackProfile = {}) {
   const prof = data.profile || data || {};
   const ftpWatts =
     Number(
@@ -39,13 +45,22 @@ function normalizeUserPayload(data = {}, fallbackFtp = 200) {
         prof.cycling_ftp_w ||
         data.cycling_ftp ||
         0
-    ) || fallbackFtp;
-  const weightKg = Number(prof.weight_kg || data.weight_kg || 0) || 78;
+    ) ||
+    Number(fallbackProfile.ftpWatts) ||
+    fallbackFtp;
+  const weightKg =
+    Number(prof.weight_kg || data.weight_kg || 0) ||
+    Number(fallbackProfile.weightKg) ||
+    78;
   const maxHr =
     Number(prof.max_hr || data.max_hr || 0) ||
     estimateMaxHrFromBirthDate(prof.birth_date) ||
+    Number(fallbackProfile.maxHr) ||
     186;
-  const restingHr = Number(prof.resting_hr || data.resting_hr || 0) || 55;
+  const restingHr =
+    Number(prof.resting_hr || data.resting_hr || 0) ||
+    Number(fallbackProfile.restingHr) ||
+    55;
 
   return {
     userId: data.user_id || null,
@@ -56,7 +71,8 @@ function normalizeUserPayload(data = {}, fallbackFtp = 200) {
       weightKg,
       maxHr,
       restingHr,
-      primaryGoal: prof.training_goals || prof.primary_goal || null,
+      primaryGoal:
+        prof.training_goals || prof.primary_goal || fallbackProfile.primaryGoal || null,
     },
   };
 }
@@ -85,13 +101,29 @@ export class RoburAuthService {
     return h;
   }
 
-  async login({ email, password, fallbackFtp = 200 }) {
+  async _fetch(url, opts = {}, timeoutMs = 30_000) {
+    try {
+      return await this.fetchFn(url, {
+        ...opts,
+        signal: timeoutSignal(timeoutMs),
+      });
+    } catch (err) {
+      if (err?.name === 'TimeoutError' || err?.name === 'AbortError') {
+        throw new Error(
+          'Anslutningen till RoburformaAI tog för lång tid (timeout). Kontrollera nätverket och försök igen.'
+        );
+      }
+      throw err;
+    }
+  }
+
+  async login({ email, password, fallbackFtp = 200, fallbackProfile = {} }) {
     const cleanEmail = String(email || '').trim();
     if (!cleanEmail || !password) {
       throw new Error('Fyll i både e-postadress och lösenord.');
     }
 
-    const res = await this.fetchFn(`${this.origin}/api/auth/login`, {
+    const res = await this._fetch(`${this.origin}/api/auth/login`, {
       method: 'POST',
       headers: this._headers(),
       body: JSON.stringify({ email: cleanEmail, password }),
@@ -125,7 +157,7 @@ export class RoburAuthService {
     const cookie = extractSessionCookie(res.headers);
     if (cookie) this.sessionCookie = cookie;
 
-    const normalized = normalizeUserPayload(data, fallbackFtp);
+    const normalized = normalizeUserPayload(data, fallbackFtp, fallbackProfile);
     return {
       status: 'authenticated',
       sessionCookie: this.sessionCookie,
@@ -133,13 +165,13 @@ export class RoburAuthService {
     };
   }
 
-  async verifyMfa({ mfaChallengeId, code, fallbackFtp = 200 }) {
+  async verifyMfa({ mfaChallengeId, code, fallbackFtp = 200, fallbackProfile = {} }) {
     const cleanCode = String(code || '').trim();
     if (!mfaChallengeId || !cleanCode) {
       throw new Error('Ange verifieringskoden från din authenticator-app.');
     }
 
-    const res = await this.fetchFn(`${this.origin}/api/auth/mfa/verify`, {
+    const res = await this._fetch(`${this.origin}/api/auth/mfa/verify`, {
       method: 'POST',
       headers: this._headers(),
       body: JSON.stringify({
@@ -156,7 +188,7 @@ export class RoburAuthService {
     const cookie = extractSessionCookie(res.headers);
     if (cookie) this.sessionCookie = cookie;
 
-    const normalized = normalizeUserPayload(data, fallbackFtp);
+    const normalized = normalizeUserPayload(data, fallbackFtp, fallbackProfile);
     return {
       status: 'authenticated',
       sessionCookie: this.sessionCookie,
@@ -164,25 +196,29 @@ export class RoburAuthService {
     };
   }
 
-  async checkSession(fallbackFtp = 200) {
+  async checkSession(fallbackFtp = 200, fallbackProfile = {}) {
     if (!this.sessionCookie) return null;
-    const res = await this.fetchFn(`${this.origin}/api/auth/me`, {
+    const res = await this._fetch(`${this.origin}/api/auth/me`, {
       method: 'GET',
       headers: this._headers(),
     });
     if (!res.ok) return null;
     const data = await res.json().catch(() => null);
     if (!data) return null;
-    return normalizeUserPayload(data, fallbackFtp);
+    return normalizeUserPayload(data, fallbackFtp, fallbackProfile);
   }
 
   async pingSession() {
     if (!this.sessionCookie) return false;
     try {
-      const res = await this.fetchFn(`${this.origin}/api/auth/ping`, {
-        method: 'POST',
-        headers: this._headers(),
-      });
+      const res = await this._fetch(
+        `${this.origin}/api/auth/ping`,
+        {
+          method: 'POST',
+          headers: this._headers(),
+        },
+        15_000
+      );
       if (res.status === 401) {
         this.sessionCookie = '';
         return false;
@@ -195,10 +231,14 @@ export class RoburAuthService {
 
   async logout() {
     if (this.sessionCookie) {
-      await this.fetchFn(`${this.origin}/api/auth/logout`, {
-        method: 'POST',
-        headers: this._headers(),
-      }).catch(() => {});
+      await this._fetch(
+        `${this.origin}/api/auth/logout`,
+        {
+          method: 'POST',
+          headers: this._headers(),
+        },
+        15_000
+      ).catch(() => {});
     }
     this.sessionCookie = '';
   }
