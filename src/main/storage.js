@@ -139,9 +139,10 @@ export class AppStorage {
     }
   }
 
-  /* ---------- Strava OAuth2 Encrypted Storage ---------- */
+  /* ---------- Strava Encrypted & Web Session Storage ---------- */
   loadStravaAuth() {
     const empty = {
+      webConnected: false,
       clientId: '',
       clientSecret: '',
       accessToken: '',
@@ -153,6 +154,7 @@ export class AppStorage {
     try {
       const raw = JSON.parse(fs.readFileSync(this.stravaPath, 'utf8'));
       return {
+        webConnected: Boolean(raw.webConnected),
         clientId: raw.clientId || '',
         clientSecret: this._decryptSecret(raw.clientSecret),
         accessToken: this._decryptSecret(raw.accessToken),
@@ -169,6 +171,7 @@ export class AppStorage {
     const cur = this.loadStravaAuth();
     const merged = { ...cur, ...partial };
     const toDisk = {
+      webConnected: Boolean(merged.webConnected),
       clientId: merged.clientId || '',
       clientSecret: this._encryptSecret(merged.clientSecret),
       accessToken: this._encryptSecret(merged.accessToken),

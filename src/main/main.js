@@ -1,7 +1,5 @@
 import path from 'node:path';
 import fs from 'node:fs';
-import http from 'node:http';
-import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import {
   app,
@@ -16,7 +14,10 @@ import { AppStorage } from './storage.js';
 import { configureWindowsDesktopIdentity } from './windows-desktop.js';
 import { RoburFormaClient } from '../core/robur-api-client.js';
 import { RoburAuthService } from '../core/robur-auth-service.js';
-import { StravaClient } from '../core/strava-client.js';
+import {
+  STRAVA_PARTITION,
+  StravaWebSessionService,
+} from './strava-web-session.js';
 import {
   computeLocalHrZones,
   normalizeRoburPlannedWorkout,
@@ -34,8 +35,8 @@ app.commandLine.appendSwitch('enable-experimental-web-platform-features', 'true'
 let mainWindow = null;
 let storage = null;
 let pendingBleCallback = null;
-let activeOauthServer = null;
 let roburAuth = null;
+let stravaSession = null;
 let keepAliveTimer = null;
 let pendingLoginPassword = '';
 
@@ -286,113 +287,22 @@ function openInteractiveRoburLoginWindow() {
   });
 }
 
-/* ---------- Strava Status & Loopback OAuth ---------- */
-function getPublicStravaStatus() {
-  const st = storage.loadStravaAuth();
-  return {
-    connected: Boolean(st.refreshToken || st.accessToken),
-    clientId: st.clientId || '',
-    hasClientSecret: Boolean(st.clientSecret),
-    athleteName: st.athleteName || '',
-  };
-}
-
-function startStravaLoopbackOAuth({ clientId, clientSecret }) {
-  if (activeOauthServer) {
-    try {
-      activeOauthServer.close();
-    } catch {
-      // ignore
-    }
-    activeOauthServer = null;
-  }
-
-  return new Promise((resolve, reject) => {
-    const csrfState = crypto.randomBytes(16).toString('hex');
-    const timeout = setTimeout(() => {
-      if (activeOauthServer) {
-        activeOauthServer.close();
-        activeOauthServer = null;
-      }
-      reject(new Error('Tidsgränsen för Strava-inloggningen (3 min) löpte ut.'));
-    }, 180000);
-
-    const server = http.createServer(async (req, res) => {
-      try {
-        const reqUrl = new URL(req.url || '/', 'http://127.0.0.1');
-        if (reqUrl.pathname !== '/strava/callback') {
-          res.writeHead(404);
-          res.end('Not Found');
-          return;
-        }
-
-        const errParam = reqUrl.searchParams.get('error');
-        const code = reqUrl.searchParams.get('code');
-        const returnedState = reqUrl.searchParams.get('state');
-
-        if (errParam || !code || returnedState !== csrfState) {
-          res.writeHead(400, { 'Content-Type': 'text/html; charset=utf-8' });
-          res.end(
-            '<html><body style="background:#0b101b;color:#fca5a5;font-family:Segoe UI,sans-serif;padding:3rem;text-align:center;"><h2>Strava-kopplingen avbröts</h2><p>Du kan stänga fliken.</p></body></html>'
-          );
-          clearTimeout(timeout);
-          server.close();
-          activeOauthServer = null;
-          reject(new Error('Strava-auktoriseringen avbröts.'));
-          return;
-        }
-
-        const tokens = await StravaClient.exchangeCode({
-          clientId,
-          clientSecret,
-          code,
-        });
-
-        storage.saveStravaAuth({
-          clientId,
-          clientSecret,
-          accessToken: tokens.accessToken,
-          refreshToken: tokens.refreshToken,
-          expiresAt: tokens.expiresAt,
-          athleteName: tokens.athleteName,
-        });
-
-        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-        res.end(
-          `<html><body style="background:#0b101b;color:#f8fafc;font-family:Segoe UI,sans-serif;padding:3rem;text-align:center;"><h2 style="color:#10b981;">✓ Strava är nu kopplat!</h2><p>Inloggad som <strong>${tokens.athleteName}</strong>. Du kan stänga fliken.</p></body></html>`
-        );
-
-        clearTimeout(timeout);
-        server.close();
-        activeOauthServer = null;
-
-        if (mainWindow && !mainWindow.isDestroyed()) {
-          if (mainWindow.isMinimized()) mainWindow.restore();
-          mainWindow.focus();
-        }
-
-        resolve(getPublicStravaStatus());
-      } catch (err) {
-        res.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8' });
-        res.end(`Fel: ${err.message}`);
-        clearTimeout(timeout);
-        server.close();
-        activeOauthServer = null;
-        reject(err);
-      }
-    });
-
-    activeOauthServer = server;
-    server.listen(0, '127.0.0.1', () => {
-      const addr = server.address();
-      const redirectUri = `http://127.0.0.1:${addr.port}/strava/callback`;
-      const authUrl = StravaClient.buildAuthorizeUrl({
-        clientId,
-        redirectUri,
-        state: csrfState,
-      });
-      shell.openExternal(authUrl);
-    });
+/* ---------- Strava Direct Web Login & Session Window Factory ---------- */
+function createStravaBrowserWindow({ show = true, width = 520, height = 740, title = 'Strava' } = {}) {
+  return new BrowserWindow({
+    width,
+    height,
+    show,
+    parent: show && mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined,
+    modal: Boolean(show && mainWindow),
+    backgroundColor: '#0b101b',
+    title,
+    autoHideMenuBar: true,
+    webPreferences: {
+      partition: STRAVA_PARTITION,
+      contextIsolation: true,
+      nodeIntegration: false,
+    },
   });
 }
 
@@ -572,37 +482,25 @@ function registerIpcHandlers() {
     return client.uploadCompletedWorkout(payload);
   });
 
-  /* ---------- Strava OAuth2 & Zero-Setup Quick Export ---------- */
-  ipcMain.handle('strava:status', () => getPublicStravaStatus());
+  /* ---------- Strava Direct Login & Auto-Upload (Zero Client ID / Secret!) ---------- */
+  ipcMain.handle('strava:status', () => stravaSession.getStatus());
 
-  ipcMain.handle('strava:connect-oauth', async (_evt, { clientId, clientSecret }) => {
-    const existing = storage.loadStravaAuth();
-    const cid = String(clientId || existing.clientId || '').trim();
-    const csec = String(clientSecret || existing.clientSecret || '').trim();
-    if (!cid || !csec) {
-      throw new Error('Ange Strava Client ID och Client Secret.');
-    }
-    storage.saveStravaAuth({ clientId: cid, clientSecret: csec });
-    return startStravaLoopbackOAuth({ clientId: cid, clientSecret: csec });
-  });
+  ipcMain.handle('strava:login', async () => stravaSession.openInteractiveLogin());
 
-  ipcMain.handle('strava:disconnect', () => {
+  ipcMain.handle('strava:disconnect', async () => {
     storage.clearStravaAuth();
-    return getPublicStravaStatus();
+    return stravaSession.logout(async () => {
+      try {
+        await session.fromPartition(STRAVA_PARTITION).clearStorageData();
+      } catch {
+        // ignore
+      }
+    });
   });
 
-  ipcMain.handle('strava:upload-tcx', async (_evt, payload) => {
-    const auth = storage.loadStravaAuth();
-    const client = new StravaClient({
-      clientId: auth.clientId,
-      clientSecret: auth.clientSecret,
-      accessToken: auth.accessToken,
-      refreshToken: auth.refreshToken,
-      expiresAt: auth.expiresAt,
-      onTokensRefreshed: (next) => storage.saveStravaAuth(next),
-    });
-    return client.uploadTcxActivity(payload);
-  });
+  ipcMain.handle('strava:upload-tcx', async (_evt, payload) =>
+    stravaSession.uploadTcxActivity(payload)
+  );
 
   // Zero-setup 1-click Strava upload helper: saves .TCX to Downloads, highlights it, and opens Strava file uploader!
   ipcMain.handle('strava:quick-file-upload', async (_evt, { defaultFileName, tcxXml }) => {
@@ -672,6 +570,20 @@ if (hasSingleInstanceLock) {
     if (savedSession.sessionCookie) {
       startRoburKeepAlive();
     }
+
+    const savedStrava = storage.loadStravaAuth();
+    stravaSession = new StravaWebSessionService({
+      windowFactory: createStravaBrowserWindow,
+      initialState: {
+        connected: Boolean(savedStrava.webConnected),
+        athleteName: savedStrava.athleteName || '',
+      },
+      onSaveState: (st) =>
+        storage.saveStravaAuth({
+          webConnected: Boolean(st.connected),
+          athleteName: st.athleteName || '',
+        }),
+    });
     registerIpcHandlers();
     createMainWindow();
 

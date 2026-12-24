@@ -122,6 +122,12 @@ function refreshAccountAndModeUi() {
     ? `${state.settings.email}`
     : 'Logga in på RoburformaAI';
 
+  // Header Strava Login Pill
+  $('dot-strava-hdr').className = hasStravaOAuth ? 'status-dot online' : 'status-dot offline';
+  $('lbl-strava-hdr').textContent = hasStravaOAuth
+    ? `🧡 ${state.strava.athleteName || 'Strava'}`
+    : '🧡 Logga in på Strava';
+
   // Library Banner
   $('btn-banner-login').classList.toggle('hidden', loggedIn);
   $('btn-sync-robur').classList.toggle('hidden', !loggedIn);
@@ -865,10 +871,8 @@ function updateStravaSyncUi(st) {
   const box = $('strava-result-box');
   const retryBtn = $('btn-retry-strava');
   const connectBtn = $('btn-connect-strava-after');
-  const manualBtn = $('btn-manual-strava-tcx');
   retryBtn.classList.add('hidden');
   connectBtn.classList.add('hidden');
-  manualBtn.classList.add('hidden');
 
   if (st.status === 'sending') {
     $('an-strava-badge').textContent = '⏳ Skickar...';
@@ -887,12 +891,11 @@ function updateStravaSyncUi(st) {
     $('an-strava-badge').textContent = '⚠ Fel vid sändning';
     box.textContent = `Kunde inte skicka till Strava: ${st.error}`;
     retryBtn.classList.remove('hidden');
-    manualBtn.classList.remove('hidden');
-  } else {
-    $('an-strava-badge').textContent = 'Ej kopplad';
-    box.textContent = 'Koppla Strava så skickas alla pass automatiskt direkt vid avslutat pass.';
     connectBtn.classList.remove('hidden');
-    manualBtn.classList.remove('hidden');
+  } else {
+    $('an-strava-badge').textContent = 'Ej inloggad';
+    box.textContent = 'Logga in på Strava så skickas alla pass automatiskt direkt vid avslutat pass.';
+    connectBtn.classList.remove('hidden');
   }
 }
 
@@ -1038,14 +1041,32 @@ async function openSettingsModal() {
   $('set-maxhr').value = s.maxHr;
   $('set-resthr').value = s.restingHr;
 
-  $('set-strava-cid').value = st.clientId || '';
-  $('set-strava-secret').value = '';
   $('set-strava-status').textContent = st.connected
-    ? `✓ Direktkopplad (${st.athleteName})`
-    : 'Snabbdelning redo';
+    ? `✓ Inloggad (${st.athleteName})`
+    : 'Ej inloggad';
+  $('btn-connect-strava-oauth').classList.toggle('hidden', st.connected);
   $('btn-disconnect-strava').classList.toggle('hidden', !st.connected);
 
   $('modal-settings').classList.remove('hidden');
+}
+
+async function triggerDirectStravaLogin() {
+  try {
+    const st = await window.roburDesktop.loginStrava();
+    state.strava = st;
+    refreshAccountAndModeUi();
+    if (!$('modal-settings').classList.contains('hidden')) {
+      await openSettingsModal();
+    }
+    showToast(`Inloggad på Strava (${st.athleteName})! Alla pass skickas nu automatiskt.`);
+    if (state.lastCompleted) {
+      await runAutoDispatchForLastRide({ forceStravaOnly: true });
+    }
+  } catch (err) {
+    if (!String(err.message).includes('stängdes')) {
+      showToast(err.message || 'Strava-inloggningen avbröts.', true);
+    }
+  }
 }
 
 function setSimulatorEnabled(enabled) {
@@ -1208,12 +1229,12 @@ async function initApp() {
 
   // Profile & Strava Modal
   $('btn-open-settings').addEventListener('click', openSettingsModal);
+  $('btn-hdr-strava-login').addEventListener('click', () => {
+    if (state.strava.connected) openSettingsModal();
+    else triggerDirectStravaLogin();
+  });
   $('btn-close-settings').addEventListener('click', () => {
     $('modal-settings').classList.add('hidden');
-  });
-  $('lnk-strava-api').addEventListener('click', (e) => {
-    e.preventDefault();
-    window.roburDesktop.openExternal('https://www.strava.com/settings/api');
   });
 
   $('btn-save-profile-only').addEventListener('click', async () => {
@@ -1233,32 +1254,13 @@ async function initApp() {
     showToast('Profil & pulszoner sparade!');
   });
 
-  $('btn-connect-strava-oauth').addEventListener('click', async () => {
-    const btn = $('btn-connect-strava-oauth');
-    btn.disabled = true;
-    btn.textContent = '⏳ Öppnar Strava i webbläsaren...';
-    try {
-      const st = await window.roburDesktop.connectStravaOAuth({
-        clientId: $('set-strava-cid').value.trim(),
-        clientSecret: $('set-strava-secret').value.trim(),
-      });
-      state.strava = st;
-      refreshAccountAndModeUi();
-      await openSettingsModal();
-      showToast(`Strava kopplat (${st.athleteName})!`);
-    } catch (err) {
-      showToast(err.message || 'Kunde inte koppla Strava.', true);
-    } finally {
-      btn.disabled = false;
-      btn.textContent = '🧡 Logga in med Strava';
-    }
-  });
+  $('btn-connect-strava-oauth').addEventListener('click', triggerDirectStravaLogin);
 
   $('btn-disconnect-strava').addEventListener('click', async () => {
     state.strava = await window.roburDesktop.disconnectStrava();
     refreshAccountAndModeUi();
     await openSettingsModal();
-    showToast('Strava frånkopplat.');
+    showToast('Utloggad från Strava.');
   });
 
   // Custom Workout Builder & ZWO
@@ -1394,8 +1396,7 @@ async function initApp() {
     runAutoDispatchForLastRide({ forceStravaOnly: true })
   );
   $('btn-connect-robur-after').addEventListener('click', openRoburLoginModal);
-  $('btn-connect-strava-after').addEventListener('click', openSettingsModal);
-  $('btn-manual-strava-tcx').addEventListener('click', manualStravaTcxFallback);
+  $('btn-connect-strava-after').addEventListener('click', triggerDirectStravaLogin);
 
   $('btn-export-tcx').addEventListener('click', async () => {
     if (!state.lastCompleted) return;

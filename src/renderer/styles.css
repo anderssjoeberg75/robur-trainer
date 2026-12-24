@@ -1107,6 +1107,10 @@ input[type="range"] {
   border-color: rgba(16, 185, 129, 0.35);
 }
 
+.strava-login-pill {
+  border-color: rgba(252, 76, 2, 0.4);
+}
+
 .card-bottom-row {
   display: flex;
   justify-content: space-between;

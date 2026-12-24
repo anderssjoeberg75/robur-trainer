@@ -14,9 +14,9 @@ contextBridge.exposeInMainWorld('roburDesktop', {
   syncRoburWorkouts: (opts) => ipcRenderer.invoke('robur:sync-all', opts),
   uploadCompletedWorkout: (payload) => ipcRenderer.invoke('robur:upload-workout', payload),
 
-  // Strava Integration (Zero-setup file helper + OAuth2 1-click upload)
+  // Strava Direct Login (zero Client ID / Secret!)
   getStravaStatus: () => ipcRenderer.invoke('strava:status'),
-  connectStravaOAuth: (creds) => ipcRenderer.invoke('strava:connect-oauth', creds),
+  loginStrava: () => ipcRenderer.invoke('strava:login'),
   disconnectStrava: () => ipcRenderer.invoke('strava:disconnect'),
   uploadStravaTcx: (payload) => ipcRenderer.invoke('strava:upload-tcx', payload),
   quickStravaFileUpload: (payload) => ipcRenderer.invoke('strava:quick-file-upload', payload),

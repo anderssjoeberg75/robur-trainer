@@ -52,8 +52,13 @@
         <span id="lbl-robur-hdr">Logga in på RoburformaAI</span>
       </button>
 
+      <button id="btn-hdr-strava-login" class="sensor-pill strava-login-pill" type="button">
+        <span id="dot-strava-hdr" class="status-dot offline"></span>
+        <span id="lbl-strava-hdr">🧡 Logga in på Strava</span>
+      </button>
+
       <button id="btn-open-settings" class="btn btn-outline-sm" type="button">
-        ⚙ Profil & Strava
+        ⚙ Profil
       </button>
     </div>
   </header>
@@ -331,15 +336,14 @@
               <div id="sync-row-strava" class="autosync-row strava-autosync-row">
                 <div class="autosync-head">
                   <strong>🧡 Strava</strong>
-                  <span id="an-strava-badge" class="muted-xs">Ej kopplad</span>
+                  <span id="an-strava-badge" class="muted-xs">Ej inloggad</span>
                 </div>
                 <div id="strava-result-box" class="autosync-detail muted-sm">
-                  Koppla Strava under <em>Profil & Strava</em> så skickas alla framtida pass automatiskt direkt vid målgång.
+                  Logga in på Strava så skickas alla pass automatiskt direkt vid avslutat pass.
                 </div>
                 <div class="autosync-actions">
                   <button id="btn-retry-strava" class="btn btn-strava btn-sm hidden" type="button">Försök skicka igen</button>
-                  <button id="btn-connect-strava-after" class="btn btn-strava btn-sm hidden" type="button">Koppla Strava för autosynk</button>
-                  <button id="btn-manual-strava-tcx" class="btn btn-secondary btn-sm hidden" type="button">Ladda upp .TCX manuellt ↗</button>
+                  <button id="btn-connect-strava-after" class="btn btn-strava btn-sm hidden" type="button">🧡 Logga in på Strava</button>
                 </div>
               </div>
             </div>
@@ -489,25 +493,15 @@
 
       <div class="settings-section strava-section">
         <div class="dest-header">
-          <h4>🧡 Koppla Strava (Automatisk uppladdning vid avslutat pass)</h4>
-          <span id="set-strava-status" class="muted-xs">Ej kopplad</span>
+          <h4>🧡 Strava-konto</h4>
+          <span id="set-strava-status" class="muted-xs">Ej inloggad</span>
         </div>
         <p class="muted-xs">
-          När Strava är kopplat skickas alla genomförda pass <strong>automatiskt direkt utan fråga</strong> som 1 Hz <code>.TCX</code> (med Watt, Puls & Kadens) så fort passet är klart. Skapa en engångskoppling via <a id="lnk-strava-api" href="#">strava.com/settings/api ↗</a> (sätt <em>Callback Domain</em> till <code>127.0.0.1</code>):
+          Logga in med ditt vanliga Strava-konto (e-post, Google eller Apple). När du är inloggad skickas alla genomförda pass <strong>automatiskt direkt utan fråga</strong> med full 1 Hz effekt- och pulskurva (<code>.TCX</code>) så fort passet är klart.
         </p>
-        <div class="settings-grid-2">
-          <div>
-            <label class="field-label" for="set-strava-cid">Client ID</label>
-            <input id="set-strava-cid" class="input-control" type="text" placeholder="T.ex. 123456" autocomplete="off" />
-          </div>
-          <div>
-            <label class="field-label" for="set-strava-secret">Client Secret</label>
-            <input id="set-strava-secret" class="input-control" type="password" placeholder="Client Secret..." autocomplete="off" />
-          </div>
-        </div>
         <div class="section-inline-actions">
-          <button id="btn-connect-strava-oauth" class="btn btn-strava btn-sm" type="button">🧡 Koppla Strava (OAuth2)</button>
-          <button id="btn-disconnect-strava" class="btn btn-danger btn-sm hidden" type="button">Koppla från Strava</button>
+          <button id="btn-connect-strava-oauth" class="btn btn-strava btn-sm" type="button">🧡 Logga in på Strava</button>
+          <button id="btn-disconnect-strava" class="btn btn-danger btn-sm hidden" type="button">Logga ut från Strava</button>
         </div>
       </div>
     </div>
