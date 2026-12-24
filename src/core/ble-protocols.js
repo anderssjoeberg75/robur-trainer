@@ -192,7 +192,7 @@ export function computeCadenceFromCrank(prevSample, currSample) {
   const deltaRevs = (currSample.crankRevolutions - prevSample.crankRevolutions + 65536) % 65536;
   const deltaTicks =
     (currSample.lastCrankEventTime - prevSample.lastCrankEventTime + 65536) % 65536;
-  if (deltaTicks === 0 || deltaRevs === 0) return 0;
+  if (deltaTicks === 0 || deltaRevs === 0) return null;
   const deltaSeconds = deltaTicks / 1024;
   const rpm = (deltaRevs / deltaSeconds) * 60;
   return rpm > 240 ? null : rpm;
@@ -247,6 +247,13 @@ export function encodeWahooErgPower(watts) {
   view.setUint8(0, 0x42);
   view.setUint16(1, clamped, true);
   return buf;
+}
+
+export function encodeWahooResistanceLevel(percent) {
+  // Legacy Wahoo KICKR resistance mode opcode 0x41 + level 0..9
+  const clamped = Math.max(0, Math.min(100, Number(percent) || 0));
+  const level = Math.max(0, Math.min(9, Math.round((clamped / 100) * 9)));
+  return new Uint8Array([0x41, level]);
 }
 
 export function encodeWahooUnlock() {

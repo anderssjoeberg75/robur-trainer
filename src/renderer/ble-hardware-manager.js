@@ -9,23 +9,31 @@ import {
   encodeFtmsTargetPower,
   encodeFtmsIndoorBikeSimulation,
   encodeWahooErgPower,
+  encodeWahooResistanceLevel,
   encodeWahooUnlock,
 } from '../core/ble-protocols.js';
 import { estimateSpeedKmhFromWatts } from '../core/simulator.js';
 
 /**
  * Web Bluetooth GATT Hardware Manager for Wahoo KICKR (FTMS 0x1826 + Cycling Power 0x1818)
- * and Heart Rate Monitors (0x180D), with serialized GATT write queue.
+ * and Heart Rate Monitors (0x180D), with serialized GATT write queue, failure rollback,
+ * load release, stale-device isolation, and optional exponential reconnect.
  */
 export class BleHardwareManager {
   constructor({
     bluetooth = globalThis.navigator?.bluetooth,
     onTelemetry = () => {},
     onStatusChange = () => {},
+    onControlWarning = () => {},
+    onTrainerUnexpectedDisconnect = () => {},
+    autoReconnect = false,
   } = {}) {
     this.bluetooth = bluetooth;
     this.onTelemetry = onTelemetry;
     this.onStatusChange = onStatusChange;
+    this.onControlWarning = onControlWarning;
+    this.onTrainerUnexpectedDisconnect = onTrainerUnexpectedDisconnect;
+    this.autoReconnect = autoReconnect;
 
     this.trainerDevice = null;
     this.trainerProtocol = null; // 'FTMS' | 'WAHOO_CPS' | 'CPS_READONLY'
@@ -34,7 +42,15 @@ export class BleHardwareManager {
 
     this._writeQueue = Promise.resolve();
     this._prevCrankSample = null;
+    this._lastCrankAdvanceMs = 0;
+    this._lastTelemetryMs = 0;
     this._lastSentErgWatts = null;
+    this._lastSentResistancePct = null;
+    this._consecutiveControlFailures = 0;
+    this._manualDisconnect = false;
+    this._reconnectTimer = null;
+    this._trainerDisconnectListener = null;
+    this._hrDisconnectListener = null;
 
     this.liveTelemetry = {
       powerWatts: 0,
@@ -42,6 +58,29 @@ export class BleHardwareManager {
       speedKmh: 0,
       heartRateBpm: null,
     };
+  }
+
+  get canControl() {
+    return Boolean(
+      this.controlChar && this.trainerProtocol && this.trainerProtocol !== 'CPS_READONLY'
+    );
+  }
+
+  get lastTelemetryTimestampMs() {
+    return this._lastTelemetryMs;
+  }
+
+  _emitStatus() {
+    const trainerConnected = Boolean(this.trainerDevice?.gatt?.connected && this.trainerProtocol);
+    const hrConnected = Boolean(this.hrDevice?.gatt?.connected);
+    this.onStatusChange({
+      trainerConnected,
+      trainerName: trainerConnected ? this.trainerDevice?.name || 'Wahoo KICKR' : null,
+      trainerProtocol: trainerConnected ? this.trainerProtocol : null,
+      canControl: trainerConnected ? this.canControl : false,
+      hrConnected,
+      hrName: hrConnected ? this.hrDevice?.name || 'Pulsmätare' : null,
+    });
   }
 
   _enqueueControlWrite(uint8Frame) {
@@ -54,8 +93,137 @@ export class BleHardwareManager {
         await char.writeValue(uint8Frame);
       }
     };
-    this._writeQueue = this._writeQueue.then(task, task);
-    return this._writeQueue;
+    const next = this._writeQueue.then(task, task);
+    this._writeQueue = next.catch(() => {});
+    return next;
+  }
+
+  async _setupTrainerGatt(device) {
+    const server = await device.gatt.connect();
+    if (this.trainerDevice !== device) return null;
+
+    this._lastSentErgWatts = null;
+    this._lastSentResistancePct = null;
+    this._prevCrankSample = null;
+    this._lastCrankAdvanceMs = 0;
+
+    // 1. Prefer BLE FTMS (0x1826) — standard on Wahoo KICKR v4/v5/v6/CORE/SNAP/MOVE
+    let bikeDataChar = null;
+    try {
+      const ftms = await server.getPrimaryService(BLE_UUIDS.FTMS_SERVICE);
+      bikeDataChar = await ftms.getCharacteristic(BLE_UUIDS.INDOOR_BIKE_DATA);
+      await bikeDataChar.startNotifications();
+      bikeDataChar.addEventListener('characteristicvaluechanged', (evt) => {
+        if (this.trainerDevice !== device) return;
+        this._lastTelemetryMs = Date.now();
+        const parsed = parseIndoorBikeData(evt.target.value);
+        if (parsed.powerWatts != null) this.liveTelemetry.powerWatts = parsed.powerWatts;
+        if (parsed.cadenceRpm != null) this.liveTelemetry.cadenceRpm = Math.round(parsed.cadenceRpm);
+        this.liveTelemetry.speedKmh =
+          parsed.speedKmh != null && parsed.speedKmh > 0
+            ? Number(parsed.speedKmh.toFixed(1))
+            : Number(estimateSpeedKmhFromWatts(this.liveTelemetry.powerWatts).toFixed(1));
+        if (parsed.heartRateBpm && !this.hrDevice?.gatt?.connected) {
+          this.liveTelemetry.heartRateBpm = parsed.heartRateBpm;
+        }
+        this.onTelemetry({ ...this.liveTelemetry });
+      });
+
+      this.controlChar = await ftms.getCharacteristic(BLE_UUIDS.FTMS_CONTROL_POINT);
+      await this.controlChar.startNotifications().catch(() => {});
+      if (typeof this.controlChar.addEventListener === 'function') {
+        this.controlChar.addEventListener('characteristicvaluechanged', (evt) => {
+          if (this.trainerDevice !== device || !evt?.target?.value) return;
+          const v = evt.target.value;
+          const bytes =
+            v instanceof DataView
+              ? new Uint8Array(v.buffer, v.byteOffset, v.byteLength)
+              : ArrayBuffer.isView(v)
+                ? new Uint8Array(v.buffer, v.byteOffset, v.byteLength)
+                : new Uint8Array(0);
+          // FTMS Response Code 0x80, Result 0x05 = Control Not Permitted -> re-acquire control
+          if (bytes.length >= 3 && bytes[0] === 0x80 && bytes[2] === 0x05) {
+            this._lastSentErgWatts = null;
+            this._lastSentResistancePct = null;
+            void this._enqueueControlWrite(encodeFtmsRequestControl())
+              .then(() => this._enqueueControlWrite(encodeFtmsStartOrResume()))
+              .catch(() => {});
+          }
+        });
+      }
+      await this._enqueueControlWrite(encodeFtmsRequestControl());
+      await this._enqueueControlWrite(encodeFtmsStartOrResume());
+      this.trainerProtocol = 'FTMS';
+    } catch {
+      if (bikeDataChar && typeof bikeDataChar.stopNotifications === 'function') {
+        await bikeDataChar.stopNotifications().catch(() => {});
+      }
+      // 2. Fallback to Cycling Power Service (0x1818) + legacy Wahoo Trainer Control
+      const cps = await server.getPrimaryService(BLE_UUIDS.CYCLING_POWER_SERVICE);
+      const cpMeas = await cps.getCharacteristic(BLE_UUIDS.CYCLING_POWER_MEASUREMENT);
+      await cpMeas.startNotifications();
+      cpMeas.addEventListener('characteristicvaluechanged', (evt) => {
+        if (this.trainerDevice !== device) return;
+        const nowMs = Date.now();
+        this._lastTelemetryMs = nowMs;
+        const parsed = parseCyclingPowerMeasurement(evt.target.value);
+        this.liveTelemetry.powerWatts = parsed.powerWatts;
+        const rpm = computeCadenceFromCrank(this._prevCrankSample, parsed);
+        if (rpm != null) {
+          this.liveTelemetry.cadenceRpm = Math.round(rpm);
+          this._lastCrankAdvanceMs = nowMs;
+        } else if (this._lastCrankAdvanceMs > 0 && nowMs - this._lastCrankAdvanceMs > 2500) {
+          this.liveTelemetry.cadenceRpm = 0;
+        }
+        if (
+          parsed.crankRevolutions != null &&
+          (!this._prevCrankSample ||
+            parsed.crankRevolutions !== this._prevCrankSample.crankRevolutions)
+        ) {
+          this._prevCrankSample = parsed;
+          if (!this._lastCrankAdvanceMs) this._lastCrankAdvanceMs = nowMs;
+        }
+        this.liveTelemetry.speedKmh = Number(
+          estimateSpeedKmhFromWatts(parsed.powerWatts).toFixed(1)
+        );
+        this.onTelemetry({ ...this.liveTelemetry });
+      });
+
+      try {
+        this.controlChar = await cps.getCharacteristic(BLE_UUIDS.WAHOO_TRAINER_CONTROL);
+        await this.controlChar.startNotifications().catch(() => {});
+        await this._enqueueControlWrite(encodeWahooUnlock());
+        this.trainerProtocol = 'WAHOO_CPS';
+      } catch {
+        this.controlChar = null;
+        this.trainerProtocol = 'CPS_READONLY';
+      }
+    }
+
+    this._lastTelemetryMs = Date.now();
+    const status = {
+      name: device.name || 'Wahoo KICKR',
+      protocol: this.trainerProtocol,
+      canControl: this.canControl,
+    };
+
+    this._emitStatus();
+    return status;
+  }
+
+  _scheduleReconnect(device, attempt = 0) {
+    if (!this.autoReconnect || this._manualDisconnect || this.trainerDevice !== device) return;
+    const delaysMs = [1000, 2000, 4000, 8000];
+    if (attempt >= delaysMs.length) return;
+    clearTimeout(this._reconnectTimer);
+    this._reconnectTimer = setTimeout(async () => {
+      if (this._manualDisconnect || this.trainerDevice !== device) return;
+      try {
+        await this._setupTrainerGatt(device);
+      } catch {
+        this._scheduleReconnect(device, attempt + 1);
+      }
+    }, delaysMs[attempt]);
   }
 
   async connectTrainer() {
@@ -77,87 +245,50 @@ export class BleHardwareManager {
       ],
     });
 
-    this.trainerDevice = device;
-    device.addEventListener('gattserverdisconnected', () => {
-      this.controlChar = null;
-      this.trainerProtocol = null;
-      this._lastSentErgWatts = null;
-      this.onStatusChange({
-        trainerConnected: false,
-        trainerName: null,
-        hrConnected: Boolean(this.hrDevice?.gatt?.connected),
-        hrName: this.hrDevice?.name || null,
-      });
-    });
+    this._manualDisconnect = false;
+    clearTimeout(this._reconnectTimer);
 
-    const server = await device.gatt.connect();
-
-    // 1. Prefer BLE FTMS (0x1826) — standard on Wahoo KICKR v4/v5/v6/CORE/SNAP/MOVE
-    try {
-      const ftms = await server.getPrimaryService(BLE_UUIDS.FTMS_SERVICE);
-      const bikeDataChar = await ftms.getCharacteristic(BLE_UUIDS.INDOOR_BIKE_DATA);
-      await bikeDataChar.startNotifications();
-      bikeDataChar.addEventListener('characteristicvaluechanged', (evt) => {
-        const parsed = parseIndoorBikeData(evt.target.value);
-        if (parsed.powerWatts != null) this.liveTelemetry.powerWatts = parsed.powerWatts;
-        if (parsed.cadenceRpm != null) this.liveTelemetry.cadenceRpm = Math.round(parsed.cadenceRpm);
-        this.liveTelemetry.speedKmh =
-          parsed.speedKmh != null && parsed.speedKmh > 0
-            ? Number(parsed.speedKmh.toFixed(1))
-            : Number(estimateSpeedKmhFromWatts(this.liveTelemetry.powerWatts).toFixed(1));
-        if (parsed.heartRateBpm && !this.hrDevice?.gatt?.connected) {
-          this.liveTelemetry.heartRateBpm = parsed.heartRateBpm;
-        }
-        this.onTelemetry({ ...this.liveTelemetry });
-      });
-
-      this.controlChar = await ftms.getCharacteristic(BLE_UUIDS.FTMS_CONTROL_POINT);
-      await this.controlChar.startNotifications().catch(() => {});
-      await this._enqueueControlWrite(encodeFtmsRequestControl());
-      await this._enqueueControlWrite(encodeFtmsStartOrResume());
-      this.trainerProtocol = 'FTMS';
-    } catch {
-      // 2. Fallback to Cycling Power Service (0x1818) + legacy Wahoo Trainer Control
-      const cps = await server.getPrimaryService(BLE_UUIDS.CYCLING_POWER_SERVICE);
-      const cpMeas = await cps.getCharacteristic(BLE_UUIDS.CYCLING_POWER_MEASUREMENT);
-      await cpMeas.startNotifications();
-      cpMeas.addEventListener('characteristicvaluechanged', (evt) => {
-        const parsed = parseCyclingPowerMeasurement(evt.target.value);
-        this.liveTelemetry.powerWatts = parsed.powerWatts;
-        const rpm = computeCadenceFromCrank(this._prevCrankSample, parsed);
-        if (rpm != null) this.liveTelemetry.cadenceRpm = Math.round(rpm);
-        if (parsed.crankRevolutions != null) this._prevCrankSample = parsed;
-        this.liveTelemetry.speedKmh = Number(
-          estimateSpeedKmhFromWatts(parsed.powerWatts).toFixed(1)
-        );
-        this.onTelemetry({ ...this.liveTelemetry });
-      });
-
+    // Cleanly disconnect any previous trainer device when switching (#17)
+    if (this.trainerDevice && this.trainerDevice !== device) {
+      const prev = this.trainerDevice;
+      if (this._trainerDisconnectListener && typeof prev.removeEventListener === 'function') {
+        prev.removeEventListener('gattserverdisconnected', this._trainerDisconnectListener);
+      }
+      this.trainerDevice = null;
       try {
-        this.controlChar = await cps.getCharacteristic(BLE_UUIDS.WAHOO_TRAINER_CONTROL);
-        await this.controlChar.startNotifications().catch(() => {});
-        await this._enqueueControlWrite(encodeWahooUnlock());
-        this.trainerProtocol = 'WAHOO_CPS';
+        if (prev.gatt?.connected) prev.gatt.disconnect();
       } catch {
-        this.controlChar = null;
-        this.trainerProtocol = 'CPS_READONLY';
+        // ignore
       }
     }
 
-    const status = {
-      name: device.name || 'Wahoo KICKR',
-      protocol: this.trainerProtocol,
+    if (this._trainerDisconnectListener && typeof device.removeEventListener === 'function') {
+      device.removeEventListener('gattserverdisconnected', this._trainerDisconnectListener);
+    }
+
+    this.trainerDevice = device;
+    this._trainerDisconnectListener = () => {
+      if (this.trainerDevice !== device) return;
+      this.controlChar = null;
+      this.trainerProtocol = null;
+      this._lastSentErgWatts = null;
+      this._lastSentResistancePct = null;
+      this.liveTelemetry.powerWatts = 0;
+      this.liveTelemetry.cadenceRpm = 0;
+      this.liveTelemetry.speedKmh = 0;
+      if (!this.hrDevice?.gatt?.connected) {
+        this.liveTelemetry.heartRateBpm = null;
+      }
+      this.onTelemetry({ ...this.liveTelemetry });
+      this._emitStatus();
+      if (!this._manualDisconnect) {
+        this.onTrainerUnexpectedDisconnect();
+        this._scheduleReconnect(device, 0);
+      }
     };
+    device.addEventListener('gattserverdisconnected', this._trainerDisconnectListener);
 
-    this.onStatusChange({
-      trainerConnected: true,
-      trainerName: status.name,
-      trainerProtocol: status.protocol,
-      hrConnected: Boolean(this.hrDevice?.gatt?.connected),
-      hrName: this.hrDevice?.name || null,
-    });
-
-    return status;
+    return this._setupTrainerGatt(device);
   }
 
   async connectHeartRate() {
@@ -170,62 +301,115 @@ export class BleHardwareManager {
       optionalServices: [BLE_UUIDS.HEART_RATE_SERVICE],
     });
 
+    if (this.hrDevice && this.hrDevice !== device) {
+      const prevHr = this.hrDevice;
+      if (this._hrDisconnectListener && typeof prevHr.removeEventListener === 'function') {
+        prevHr.removeEventListener('gattserverdisconnected', this._hrDisconnectListener);
+      }
+      this.hrDevice = null;
+      try {
+        if (prevHr.gatt?.connected) prevHr.gatt.disconnect();
+      } catch {
+        // ignore
+      }
+    }
+
+    if (this._hrDisconnectListener && typeof device.removeEventListener === 'function') {
+      device.removeEventListener('gattserverdisconnected', this._hrDisconnectListener);
+    }
+
     this.hrDevice = device;
-    device.addEventListener('gattserverdisconnected', () => {
+    this._hrDisconnectListener = () => {
+      if (this.hrDevice !== device) return;
       this.liveTelemetry.heartRateBpm = null;
-      this.onStatusChange({
-        trainerConnected: Boolean(this.trainerDevice?.gatt?.connected),
-        trainerName: this.trainerDevice?.name || null,
-        hrConnected: false,
-        hrName: null,
-      });
-    });
+      this.onTelemetry({ ...this.liveTelemetry });
+      this._emitStatus();
+    };
+    device.addEventListener('gattserverdisconnected', this._hrDisconnectListener);
 
     const server = await device.gatt.connect();
     const hrService = await server.getPrimaryService(BLE_UUIDS.HEART_RATE_SERVICE);
     const hrChar = await hrService.getCharacteristic(BLE_UUIDS.HEART_RATE_MEASUREMENT);
     await hrChar.startNotifications();
     hrChar.addEventListener('characteristicvaluechanged', (evt) => {
+      if (this.hrDevice !== device) return;
       const parsed = parseHeartRateMeasurement(evt.target.value);
       this.liveTelemetry.heartRateBpm = parsed.heartRateBpm;
       this.onTelemetry({ ...this.liveTelemetry, rrIntervalsMs: parsed.rrIntervalsMs });
     });
 
-    this.onStatusChange({
-      trainerConnected: Boolean(this.trainerDevice?.gatt?.connected),
-      trainerName: this.trainerDevice?.name || null,
-      hrConnected: true,
-      hrName: device.name || 'Pulsmätare',
-    });
-
+    this._emitStatus();
     return { name: device.name || 'Pulsmätare' };
   }
 
   async setErgTargetWatts(watts) {
-    if (!this.controlChar) return;
+    if (!this.controlChar || !this.canControl) return;
     const rounded = Math.max(0, Math.round(Number(watts) || 0));
     if (this._lastSentErgWatts === rounded) return;
-    this._lastSentErgWatts = rounded;
+    this._lastSentResistancePct = null;
 
-    if (this.trainerProtocol === 'FTMS') {
-      await this._enqueueControlWrite(encodeFtmsTargetPower(rounded));
-    } else if (this.trainerProtocol === 'WAHOO_CPS') {
-      await this._enqueueControlWrite(encodeWahooErgPower(rounded));
+    try {
+      if (this.trainerProtocol === 'FTMS') {
+        await this._enqueueControlWrite(encodeFtmsTargetPower(rounded));
+      } else if (this.trainerProtocol === 'WAHOO_CPS') {
+        await this._enqueueControlWrite(encodeWahooErgPower(rounded));
+      }
+      this._lastSentErgWatts = rounded;
+      this._consecutiveControlFailures = 0;
+    } catch (err) {
+      this._lastSentErgWatts = null;
+      this._consecutiveControlFailures += 1;
+      if (this._consecutiveControlFailures === 3) {
+        this.onControlWarning('KICKR svarar inte på effektstyrning (ERG) just nu.');
+      }
+      throw err;
     }
   }
 
   async setManualResistancePercent(percent) {
-    if (!this.controlChar) return;
+    if (!this.controlChar || !this.canControl) return;
+    const pct = Math.round(Math.max(0, Math.min(100, Number(percent) || 0)));
+    if (this._lastSentResistancePct === pct) return;
     this._lastSentErgWatts = null;
-    const pct = Math.max(0, Math.min(100, Number(percent) || 0));
-    if (this.trainerProtocol === 'FTMS') {
-      // Map 0..100% manual slider to -2% .. +12% simulated road slope on KICKR FTMS 0x11
-      const gradePercent = -2 + (pct / 100) * 14;
-      await this._enqueueControlWrite(encodeFtmsIndoorBikeSimulation({ gradePercent }));
+
+    try {
+      if (this.trainerProtocol === 'FTMS') {
+        // Map 0..100% manual slider to -2% .. +12% simulated road slope on KICKR FTMS 0x11
+        const gradePercent = -2 + (pct / 100) * 14;
+        await this._enqueueControlWrite(encodeFtmsIndoorBikeSimulation({ gradePercent }));
+      } else if (this.trainerProtocol === 'WAHOO_CPS') {
+        await this._enqueueControlWrite(encodeWahooResistanceLevel(pct));
+      }
+      this._lastSentResistancePct = pct;
+      this._consecutiveControlFailures = 0;
+    } catch (err) {
+      this._lastSentResistancePct = null;
+      this._consecutiveControlFailures += 1;
+      if (this._consecutiveControlFailures === 3) {
+        this.onControlWarning('KICKR svarar inte på motståndsstyrning just nu.');
+      }
+      throw err;
+    }
+  }
+
+  async releaseLoad() {
+    this._lastSentErgWatts = null;
+    this._lastSentResistancePct = null;
+    if (!this.controlChar || !this.canControl) return;
+    try {
+      if (this.trainerProtocol === 'FTMS') {
+        await this._enqueueControlWrite(encodeFtmsIndoorBikeSimulation({ gradePercent: 0 }));
+      } else if (this.trainerProtocol === 'WAHOO_CPS') {
+        await this._enqueueControlWrite(encodeWahooErgPower(50));
+      }
+    } catch {
+      // ignore disconnect race during pause/teardown
     }
   }
 
   disconnectAll() {
+    this._manualDisconnect = true;
+    clearTimeout(this._reconnectTimer);
     try {
       if (this.trainerDevice?.gatt?.connected) this.trainerDevice.gatt.disconnect();
     } catch {

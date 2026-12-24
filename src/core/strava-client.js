@@ -5,7 +5,23 @@
 
 const STRAVA_OAUTH_AUTHORIZE = 'https://www.strava.com/oauth/authorize';
 const STRAVA_OAUTH_TOKEN = 'https://www.strava.com/oauth/token';
+const STRAVA_OAUTH_DEAUTHORIZE = 'https://www.strava.com/oauth/deauthorize';
 const STRAVA_UPLOADS_URL = 'https://www.strava.com/api/v3/uploads';
+
+function timeoutSignal(ms = 30_000) {
+  return typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
+    ? AbortSignal.timeout(ms)
+    : undefined;
+}
+
+function parseDuplicateActivityId(errorMsg) {
+  const m = /duplicate of (?:activity\s*)?(\d+)/i.exec(String(errorMsg || ''));
+  return m ? Number(m[1]) : null;
+}
+
+function isDuplicateError(errorMsg) {
+  return /duplicate of/i.test(String(errorMsg || ''));
+}
 
 export class StravaClient {
   constructor({
@@ -30,6 +46,35 @@ export class StravaClient {
     this.onTokensRefreshed = onTokensRefreshed;
   }
 
+  static validateGrantedScopes(scopeInput) {
+    const scopes = Array.isArray(scopeInput)
+      ? scopeInput.map((s) => String(s).trim())
+      : String(scopeInput || '')
+          .split(/[\s,]+/)
+          .map((s) => s.trim())
+          .filter(Boolean);
+    if (!scopes.includes('activity:write') && !scopes.includes('activity:write_all')) {
+      throw new Error(
+        'Strava-behörigheten activity:write saknas — bocka i uppladdning av aktiviteter vid inloggning.'
+      );
+    }
+    return scopes;
+  }
+
+  static async deauthorize({ accessToken, fetchFn = globalThis.fetch } = {}) {
+    const clean = String(accessToken || '').trim();
+    if (!clean) return false;
+    const res = await fetchFn(STRAVA_OAUTH_DEAUTHORIZE, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${clean}`,
+        Accept: 'application/json',
+      },
+      signal: timeoutSignal(15_000),
+    }).catch(() => null);
+    return Boolean(res?.ok);
+  }
+
   static buildAuthorizeUrl({ clientId, redirectUri, state = '' }) {
     const params = new URLSearchParams({
       client_id: String(clientId || '').trim(),
@@ -46,8 +91,13 @@ export class StravaClient {
     clientId,
     clientSecret,
     code,
+    grantedScope = null,
     fetchFn = globalThis.fetch,
   }) {
+    if (grantedScope != null) {
+      StravaClient.validateGrantedScopes(grantedScope);
+    }
+
     const res = await fetchFn(STRAVA_OAUTH_TOKEN, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
@@ -57,6 +107,7 @@ export class StravaClient {
         code: String(code || '').trim(),
         grant_type: 'authorization_code',
       }),
+      signal: timeoutSignal(30_000),
     });
 
     if (!res.ok) {
@@ -101,6 +152,7 @@ export class StravaClient {
         grant_type: 'refresh_token',
         refresh_token: this.refreshToken,
       }),
+      signal: timeoutSignal(30_000),
     });
 
     if (!res.ok) {
@@ -148,6 +200,7 @@ export class StravaClient {
         Authorization: `Bearer ${token}`,
       },
       body: form,
+      signal: timeoutSignal(120_000),
     });
 
     if (!res.ok) {
@@ -157,39 +210,91 @@ export class StravaClient {
 
     let uploadState = await res.json();
     if (uploadState.error) {
+      if (isDuplicateError(uploadState.error)) {
+        const dupId = parseDuplicateActivityId(uploadState.error);
+        return {
+          uploadId: uploadState.id,
+          activityId: dupId,
+          duplicate: true,
+          pending: false,
+          status: 'Passet fanns redan på Strava',
+          activityUrl: dupId
+            ? `https://www.strava.com/activities/${dupId}`
+            : 'https://www.strava.com/athlete/training',
+        };
+      }
       throw new Error(`Strava rapporterade fel vid uppladdning: ${uploadState.error}`);
     }
 
     let attempts = 0;
+    let transientFailures = 0;
     while (!uploadState.activity_id && attempts < this.maxPollAttempts) {
       attempts += 1;
       await new Promise((r) => setTimeout(r, this.pollIntervalMs));
 
-      const pollRes = await this.fetchFn(`${STRAVA_UPLOADS_URL}/${uploadState.id}`, {
-        method: 'GET',
-        headers: {
-          Authorization: `Bearer ${token}`,
-          Accept: 'application/json',
-        },
-      });
+      let pollRes;
+      try {
+        pollRes = await this.fetchFn(`${STRAVA_UPLOADS_URL}/${uploadState.id}`, {
+          method: 'GET',
+          headers: {
+            Authorization: `Bearer ${token}`,
+            Accept: 'application/json',
+          },
+          signal: timeoutSignal(30_000),
+        });
+      } catch (netErr) {
+        transientFailures += 1;
+        if (transientFailures <= 3 && attempts < this.maxPollAttempts) {
+          continue;
+        }
+        throw netErr;
+      }
 
       if (!pollRes.ok) {
+        if (
+          (pollRes.status >= 500 || pollRes.status === 429) &&
+          transientFailures < 3 &&
+          attempts < this.maxPollAttempts
+        ) {
+          transientFailures += 1;
+          continue;
+        }
         const errTxt = await pollRes.text().catch(() => '');
         throw new Error(`Kunde inte kontrollera Strava-status (HTTP ${pollRes.status}): ${errTxt}`);
       }
 
+      transientFailures = 0;
       uploadState = await pollRes.json();
       if (uploadState.error) {
+        if (isDuplicateError(uploadState.error)) {
+          const dupId = parseDuplicateActivityId(uploadState.error);
+          return {
+            uploadId: uploadState.id,
+            activityId: dupId,
+            duplicate: true,
+            pending: false,
+            status: 'Passet fanns redan på Strava',
+            activityUrl: dupId
+              ? `https://www.strava.com/activities/${dupId}`
+              : 'https://www.strava.com/athlete/training',
+          };
+        }
         throw new Error(`Strava kunde inte bearbeta TCX-filen: ${uploadState.error}`);
       }
     }
 
+    const activityId = uploadState.activity_id || null;
+    const pending = !activityId;
+
     return {
       uploadId: uploadState.id,
-      activityId: uploadState.activity_id || null,
-      status: uploadState.status || 'Uppladdad till Strava',
-      activityUrl: uploadState.activity_id
-        ? `https://www.strava.com/activities/${uploadState.activity_id}`
+      activityId,
+      pending,
+      status: pending
+        ? 'Strava bearbetar fortfarande passet i bakgrunden'
+        : uploadState.status || 'Uppladdad till Strava',
+      activityUrl: activityId
+        ? `https://www.strava.com/activities/${activityId}`
         : 'https://www.strava.com/athlete/training',
     };
   }

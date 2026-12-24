@@ -28,6 +28,12 @@ contextBridge.exposeInMainWorld('roburDesktop', {
   listHistory: () => ipcRenderer.invoke('history:list'),
   appendHistory: (entry) => ipcRenderer.invoke('history:append', entry),
 
+  // Active ride protection, power-save blocker & crash-recovery checkpoints (#12, #28)
+  setRideActive: (active) => ipcRenderer.invoke('ride:set-active', Boolean(active)),
+  saveRideCheckpoint: (checkpoint) => ipcRenderer.invoke('ride:save-checkpoint', checkpoint),
+  loadRideCheckpoint: () => ipcRenderer.invoke('ride:load-checkpoint'),
+  clearRideCheckpoint: () => ipcRenderer.invoke('ride:clear-checkpoint'),
+
   // Files & external links
   importZwoFile: () => ipcRenderer.invoke('file:import-zwo'),
   saveTcxFile: (payload) => ipcRenderer.invoke('file:save-tcx', payload),

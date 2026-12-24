@@ -1,4 +1,5 @@
 import { exportSessionTcx } from './workout-analytics.js';
+import { localDateString } from './format.js';
 
 /**
  * Infers a realistic 1-10 RPE automatically from achieved Intensity Factor (IF)
@@ -17,6 +18,7 @@ export function inferRpeFromIntensity(intensityFactor = 0.75) {
 /**
  * Immediately dispatches a completed ride to RoburformaAI and/or Strava
  * in parallel without asking whenever either service is connected.
+ * Simulator rides are stored locally only and never auto-uploaded (#7).
  */
 export async function dispatchCompletedWorkout({
   completedRide,
@@ -27,9 +29,24 @@ export async function dispatchCompletedWorkout({
   onRoburState = () => {},
   onStravaState = () => {},
 }) {
+  if (completedRide?.rideSource === 'simulator') {
+    const skippedSim = {
+      status: 'skipped_simulator',
+      reason: 'Simulatorpass sparas endast lokalt och laddas inte upp automatiskt.',
+    };
+    onRoburState(skippedSim);
+    onStravaState(skippedSim);
+    return { robur: skippedSim, strava: skippedSim };
+  }
+
   const summary = completedRide.summary;
   const workoutTitle = completedRide.workoutTitle || 'Trainerpass';
-  const dateIso = new Date().toISOString().slice(0, 10);
+  const rideStartDate = completedRide.startedAtIso
+    ? new Date(completedRide.startedAtIso)
+    : new Date();
+  const dateIso = localDateString(
+    Number.isNaN(rideStartDate.getTime()) ? new Date() : rideStartDate
+  );
 
   const roburTask = async () => {
     if (!roburConnected || typeof uploadRoburFn !== 'function') {
@@ -72,7 +89,9 @@ export async function dispatchCompletedWorkout({
         description,
         externalId: `${completedRide.id || `robur-${Date.now()}`}.tcx`,
       });
-      const sent = { status: 'sent', data };
+      const sent = data?.pending
+        ? { status: 'pending', data }
+        : { status: 'sent', data };
       onStravaState(sent);
       return sent;
     } catch (err) {

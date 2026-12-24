@@ -35,6 +35,14 @@ export function isStravaAuthenticatedUrl(urlString) {
   }
 }
 
+function withTimeout(promise, ms, message) {
+  let timer = null;
+  const timeout = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error(message)), ms);
+  });
+  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+}
+
 export class StravaWebSessionService {
   constructor({
     windowFactory,
@@ -42,6 +50,7 @@ export class StravaWebSessionService {
     initialState = { connected: false, athleteName: '' },
     uploadPollMs = 1200,
     maxPollAttempts = 30,
+    navTimeoutMs = 45_000,
   } = {}) {
     this.windowFactory = windowFactory;
     this.onSaveState = onSaveState;
@@ -51,6 +60,7 @@ export class StravaWebSessionService {
     };
     this.uploadPollMs = uploadPollMs;
     this.maxPollAttempts = maxPollAttempts;
+    this.navTimeoutMs = navTimeoutMs;
   }
 
   getStatus() {
@@ -127,7 +137,7 @@ export class StravaWebSessionService {
       os.tmpdir(),
       `roburtrainer-${Date.now()}-${Math.random().toString(36).slice(2, 7)}.tcx`
     );
-    fs.writeFileSync(tmpFile, tcxXml, 'utf8');
+    fs.writeFileSync(tmpFile, tcxXml, { encoding: 'utf8', mode: 0o600 });
 
     const win = this.windowFactory({
       show: false,
@@ -137,7 +147,11 @@ export class StravaWebSessionService {
     });
 
     try {
-      await win.loadURL(STRAVA_UPLOAD_SELECT_URL);
+      await withTimeout(
+        win.loadURL(STRAVA_UPLOAD_SELECT_URL),
+        this.navTimeoutMs,
+        'Anslutningen till Strava tog för lång tid (timeout).'
+      );
       const landedUrl = win.webContents.getURL();
 
       if (!isStravaAuthenticatedUrl(landedUrl)) {
@@ -188,6 +202,7 @@ export class StravaWebSessionService {
         const currentUrl = win.webContents.getURL();
         if (/\/activities\/\d+/.test(currentUrl)) {
           return {
+            pending: false,
             status: 'Uppladdad till Strava',
             activityUrl: currentUrl,
           };
@@ -196,9 +211,12 @@ export class StravaWebSessionService {
         const step = await win.webContents.executeJavaScript(`
           (() => {
             // Check for explicit upload error banner (including duplicate notice which links to existing activity)
-            const dupLink = document.querySelector('.error a[href*="/activities/"], a[href*="/activities/"]');
+            const dupLink = document.querySelector('.error a[href*="/activities/"], .alert-error a[href*="/activities/"]');
+            if (dupLink && /\\/activities\\/\\d+/.test(dupLink.href)) {
+              return { duplicate: true, done: true, activityUrl: dupLink.href };
+            }
             const errEl = document.querySelector('.upload-progress .error, .alert-error, .error-message');
-            if (errEl && errEl.textContent.trim() && !dupLink) {
+            if (errEl && errEl.textContent.trim()) {
               return { error: errEl.textContent.trim() };
             }
 
@@ -242,14 +260,17 @@ export class StravaWebSessionService {
         }
         if (step?.done && step.activityUrl) {
           return {
-            status: 'Uppladdad till Strava',
+            pending: false,
+            duplicate: Boolean(step.duplicate),
+            status: step.duplicate ? 'Passet fanns redan på Strava' : 'Uppladdad till Strava',
             activityUrl: step.activityUrl,
           };
         }
       }
 
       return {
-        status: 'Uppladdad till Strava',
+        pending: true,
+        status: 'Strava bearbetar fortfarande passet i bakgrunden',
         activityUrl: 'https://www.strava.com/athlete/training',
       };
     } finally {

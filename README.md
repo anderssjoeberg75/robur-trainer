@@ -43,9 +43,9 @@ Så fort passet avslutas skickas det omedelbart i bakgrunden till **RoburformaAI
 
 ## 📥 Installation på Windows (`.exe`)
 
-Ladda ner det senaste installationsprogrammet direkt från **[GitHub Releases (`v1.3.0`)](https://github.com/anderssjoeberg75/robur-trainer/releases/latest)**:
+Ladda ner det senaste installationsprogrammet direkt från **[GitHub Releases (`v1.4.0`)](https://github.com/anderssjoeberg75/robur-trainer/releases/latest)**:
 
-- **[Ladda ner `RoburTrainer-Setup-1.3.0.exe` (Windows x64)](https://github.com/anderssjoeberg75/robur-trainer/releases/download/v1.3.0/RoburTrainer-Setup-1.3.0.exe)**
+- **[Ladda ner `RoburTrainer-Setup-1.4.0.exe` (Windows x64)](https://github.com/anderssjoeberg75/robur-trainer/releases/download/v1.4.0/RoburTrainer-Setup-1.4.0.exe)**
 
 Installationsguiden (NSIS) installerar **RoburTrainer** som ett riktigt Windows-program med genvägar i **Start-menyn** och på **Skrivbordet**, egen appikon i aktivitetsfältet samt riktig **Avinstallerare** i Windows *Installerade appar*.
 
@@ -82,6 +82,6 @@ npm test
 npm run dist:win
 ```
 
-- `npm test` — Kör samtliga **49 enhetstester** (12 testsviter i Vitest).
+- `npm test` — Kör samtliga **71 enhetstester** (16 testsviter i Vitest).
 - `npm start` — Startar skrivbordsappen i utvecklingsläge.
-- `npm run dist:win` — Bygger Windows-installationsprogrammet i `dist\RoburTrainer-Setup-1.3.0.exe`.
+- `npm run dist:win` — Bygger Windows-installationsprogrammet i `dist\RoburTrainer-Setup-1.4.0.exe`.
