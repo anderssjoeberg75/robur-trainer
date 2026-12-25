@@ -7,7 +7,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { installFakeDesktop } from './fake-desktop.js';
 
 const SRC = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'src');
-const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png' };
+const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.jpg': 'image/jpeg' };
 const LOGGED_IN = { loggedIn: true, email: 'a@example.com' };
 const STRAVA = { connected: true, athleteName: 'Test' };
 const MIXED_ZWO = {
@@ -74,6 +74,14 @@ describe('Renderer in a real browser', () => {
   it('starts with every button working and the built-in workouts visible', async () => {
     await open();
     expect(await page.locator('.workout-card').count()).toBe(12);
+    // The background must really load under the page's content security policy
+    const background = await page.evaluate(async () => {
+      const img = new Image();
+      img.src = getComputedStyle(document.body, '::before').backgroundImage.slice(5, -2);
+      await img.decode();
+      return img.naturalWidth;
+    });
+    expect(background).toBeGreaterThan(1900);
     expect(await page.isVisible('#recovery-banner')).toBe(false);
     expect(await page.isVisible('#update-banner')).toBe(false);
     await page.click('[data-view=cockpit]');
