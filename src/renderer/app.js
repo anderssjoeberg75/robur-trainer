@@ -3,6 +3,7 @@ import {
   parseZwoWorkout,
   classifyPowerZone,
   computeLocalHrZones,
+  isValidHrZones,
   buildCustomWorkout,
 } from '../core/workout-parser.js';
 import {
@@ -20,6 +21,7 @@ import {
   fmtCardHours,
   fmtDurationClock,
   localDateString,
+  cleanIpcError,
 } from '../core/format.js';
 import { dispatchCompletedWorkout } from '../core/auto-dispatch.js';
 import { generatePostWorkoutCoaching } from '../core/robur-api-client.js';
@@ -39,6 +41,7 @@ const state = {
     weightKg: 78,
     maxHr: 186,
     restingHr: 55,
+    customHrZones: null,
     loggedIn: false,
     email: '',
     autoUpload: true,
@@ -101,13 +104,35 @@ function syncMainRideActiveFlag() {
   window.roburDesktop?.setRideActive?.(hasActiveUnfinishedRide()).catch?.(() => {});
 }
 
-function onAthleteProfileUpdated() {
-  state.hrZones = computeLocalHrZones(state.settings.maxHr, state.settings.restingHr);
+function onAthleteProfileUpdated(remoteZones = undefined) {
+  if (isValidHrZones(remoteZones)) {
+    state.settings.customHrZones = remoteZones;
+    state.hrZones = remoteZones;
+  } else if (remoteZones === null) {
+    state.settings.customHrZones = null;
+    state.hrZones = computeLocalHrZones(state.settings.maxHr, state.settings.restingHr);
+  } else {
+    state.hrZones = isValidHrZones(state.settings.customHrZones)
+      ? state.settings.customHrZones
+      : computeLocalHrZones(state.settings.maxHr, state.settings.restingHr);
+  }
+
   state.simulator.updateAthlete(state.settings);
   if (state.engine && state.engine.getState().status === 'idle') {
     state.engine.setFtp(state.settings.ftpWatts);
     refreshCockpitUi();
   }
+}
+
+function clearRoburClientState() {
+  state.settings.loggedIn = false;
+  state.settings.email = '';
+  state.settings.customHrZones = null;
+  state.readiness = {};
+  state.plannedWorkouts = [];
+  onAthleteProfileUpdated(null);
+  refreshAccountAndModeUi();
+  renderLibraryViews();
 }
 
 function switchView(viewName) {
@@ -311,6 +336,12 @@ function openRoburLoginModal() {
   $('modal-robur-login').classList.remove('hidden');
 }
 
+async function sendLastRideAfterRoburLogin() {
+  const ride = state.lastCompleted;
+  if (!ride || ride.rideSource === 'simulator' || ride.roburSent) return;
+  await runAutoDispatchForLastRide({ forceRoburOnly: true });
+}
+
 async function handleRoburLoginSubmit(e) {
   e.preventDefault();
   const errBox = $('robur-login-error');
@@ -338,8 +369,6 @@ async function handleRoburLoginSubmit(e) {
       state.pendingMfaChallengeId = result.mfaChallengeId;
       $('robur-mfa-step').classList.remove('hidden');
       $('inp-robur-mfa').focus();
-      btn.textContent = 'Bekräfta 2FA-kod & logga in';
-      btn.disabled = false;
       return;
     }
 
@@ -359,12 +388,15 @@ async function handleRoburLoginSubmit(e) {
     refreshAccountAndModeUi();
     showToast(`Välkommen! Inloggad på RoburformaAI som ${result.email}.`);
     await syncWithRoburForma();
+    await sendLastRideAfterRoburLogin();
   } catch (err) {
-    errBox.textContent = err.message || 'Inloggningen misslyckades.';
+    errBox.textContent = cleanIpcError(err, 'Inloggningen misslyckades.');
     errBox.classList.remove('hidden');
   } finally {
     btn.disabled = false;
-    if (!state.pendingMfaChallengeId) btn.textContent = 'Logga in';
+    btn.textContent = state.pendingMfaChallengeId
+      ? 'Bekräfta 2FA-kod & logga in'
+      : 'Logga in';
   }
 }
 
@@ -384,11 +416,11 @@ async function syncWithRoburForma() {
     state.settings.weightKg = bundle.athlete.weightKg;
     state.settings.maxHr = bundle.athlete.maxHr;
     state.settings.restingHr = bundle.athlete.restingHr;
-    state.hrZones = bundle.hrZones;
     state.readiness = bundle.readiness;
     state.plannedWorkouts = bundle.plannedWorkouts;
 
-    onAthleteProfileUpdated();
+    // Pass remote HR zones so custom lactate/RoburformaAI zones are NOT overwritten (#47)
+    onAthleteProfileUpdated(bundle.hasRemoteHrZones ? bundle.hrZones : null);
 
     const rParts = [`FTP ${bundle.athlete.ftpWatts} W`, `Maxpuls ${bundle.athlete.maxHr} bpm`];
     if (bundle.readiness.hrv) rParts.push(`HRV ${bundle.readiness.hrv} ms`);
@@ -398,14 +430,20 @@ async function syncWithRoburForma() {
 
     refreshAccountAndModeUi();
     renderLibraryViews();
-    const warnSuffix = bundle.readinessWarning
-      ? ' (återhämtningsstatus kunde inte läsas just nu)'
-      : '';
+
+    const extraNotes = [];
+    if (bundle.readinessWarning) {
+      extraNotes.push('återhämtningsstatus kunde inte läsas just nu');
+    }
+    if (bundle.skippedWorkouts?.length > 0) {
+      extraNotes.push(`${bundle.skippedWorkouts.length} pass kunde inte läsas`);
+    }
+    const suffix = extraNotes.length > 0 ? ` (${extraNotes.join(', ')})` : '';
     showToast(
-      `Hämtade din profil och ${bundle.plannedWorkouts.length} planerade pass från RoburformaAI${warnSuffix}!`
+      `Hämtade din profil och ${bundle.plannedWorkouts.length} planerade pass från RoburformaAI${suffix}!`
     );
   } catch (err) {
-    showToast(err.message || 'Kunde inte hämta pass just nu.', true);
+    showToast(cleanIpcError(err, 'Kunde inte hämta pass just nu.'), true);
   } finally {
     btn.disabled = false;
     btn.textContent = '🔄 Hämta mina pass';
@@ -438,6 +476,16 @@ function openWorkoutDetailModal(workout) {
     $('md-why').classList.remove('hidden');
   } else {
     $('md-why').classList.add('hidden');
+  }
+
+  const warnEl = $('md-warnings');
+  if (warnEl) {
+    if (Array.isArray(workout.warnings) && workout.warnings.length > 0) {
+      warnEl.textContent = `Obs: ${workout.warnings.join(' • ')}`;
+      warnEl.classList.remove('hidden');
+    } else {
+      warnEl.classList.add('hidden');
+    }
   }
 
   $('md-tss').textContent = workout.estimatedTss;
@@ -540,8 +588,11 @@ function loadWorkoutIntoCockpit(workout, initialMode = 'erg', { confirmIfActive 
       'Du har ett pågående pass med inspelad data som inte är sparat ännu. Vill du avbryta det pågående passet och byta pass?'
     );
     if (!ok) return false;
+    const prevRideId = state.engine?.rideId;
     void state.ble?.releaseLoad();
-    window.roburDesktop.clearRideCheckpoint().catch(() => {});
+    if (prevRideId) {
+      window.roburDesktop.clearRideCheckpoint(prevRideId).catch(() => {});
+    }
   }
 
   stopTickLoop();
@@ -598,20 +649,23 @@ function updateControlModeUi() {
 async function applyTrainerSetpoint() {
   if (!state.engine) return;
   const st = state.engine.getState();
-  const useSim =
-    st.rideSource === 'simulator' ||
-    (state.settings.useSimulator && !state.bleStatus.trainerConnected);
+  // #44: Never apply load to the trainer while idle, paused, or completed!
+  if (st.status !== 'running') return;
+
+  const isSimRide = st.rideSource === 'simulator';
+  const canControlHardware =
+    !isSimRide && state.bleStatus.trainerConnected && state.bleStatus.canControl;
 
   if (st.effectiveMode === 'erg' && st.targetErgWatts != null) {
-    if (useSim) state.simulator.setErgWatts(st.targetErgWatts);
-    if (state.bleStatus.trainerConnected && state.bleStatus.canControl) {
+    if (isSimRide) state.simulator.setErgWatts(st.targetErgWatts);
+    if (canControlHardware) {
       await state.ble.setErgTargetWatts(st.targetErgWatts).catch(() => {});
     }
   } else {
-    if (useSim) {
+    if (isSimRide) {
       state.simulator.setManualResistancePercent(st.manualResistancePct);
     }
-    if (state.bleStatus.trainerConnected && state.bleStatus.canControl) {
+    if (canControlHardware) {
       await state.ble.setManualResistancePercent(st.manualResistancePct).catch(() => {});
     }
   }
@@ -636,7 +690,6 @@ function startOrPauseSession() {
   }
   let st = state.engine.getState();
 
-  // If previous session finished, reload fresh workout cleanly (#11)
   if (st.status === 'completed' || state.engine.isFinalized()) {
     loadWorkoutIntoCockpit(state.selectedWorkout || BUILT_IN_WORKOUTS[0], 'erg', {
       confirmIfActive: false,
@@ -644,7 +697,6 @@ function startOrPauseSession() {
     st = state.engine.getState();
   }
 
-  // Only auto-enable simulator on fresh idle start when no trainer is connected (#7)
   if (st.status === 'idle' && !state.bleStatus.trainerConnected && !state.settings.useSimulator) {
     setSimulatorEnabled(true);
     showToast(
@@ -652,7 +704,6 @@ function startOrPauseSession() {
     );
   }
 
-  // Block resuming a hardware ride if trainer is currently disconnected (#7)
   if (
     st.status === 'paused' &&
     st.rideSource === 'hardware' &&
@@ -664,47 +715,68 @@ function startOrPauseSession() {
 
   if (st.status === 'idle' || st.status === 'paused') {
     if (st.status === 'idle') {
-      const rideSource = state.bleStatus.trainerConnected ? 'hardware' : 'simulator';
+      const rideSource =
+        state.bleStatus.trainerConnected && !state.settings.useSimulator
+          ? 'hardware'
+          : state.bleStatus.trainerConnected
+            ? 'hardware'
+            : 'simulator';
       state.engine.start({ rideSource });
     } else {
       state.engine.resume();
     }
     $('btn-start-pause').textContent = '⏸ Pausa (Space)';
     syncMainRideActiveFlag();
+    refreshCockpitUi();
     startTickLoop();
   } else if (st.status === 'running') {
     pauseCurrentSession();
   }
 }
 
+function getFreshHardwareHr() {
+  if (!state.bleStatus.hrConnected) return null;
+  const lastHrMs = state.ble?.lastHrTimestampMs || 0;
+  // #57: Do not record frozen heart rate if HR strap stopped transmitting > 5s ago
+  if (lastHrMs > 0 && Date.now() - lastHrMs > STALE_HARDWARE_MS) {
+    return null;
+  }
+  return state.liveSensor.heartRateBpm;
+}
+
 function collectCurrentSample(rideSource) {
   if (rideSource === 'simulator') {
     const simOut = state.simulator.tick(1);
+    const liveHr = getFreshHardwareHr();
     return {
       powerWatts: simOut.powerWatts,
       cadenceRpm: simOut.cadenceRpm,
       speedKmh: simOut.speedKmh,
-      heartRateBpm: state.bleStatus.hrConnected
-        ? state.liveSensor.heartRateBpm
-        : simOut.heartRateBpm,
+      heartRateBpm: liveHr ?? simOut.heartRateBpm,
     };
   }
 
-  // Hardware ride: guard against stale/frozen watts if BLE notifications stall > 5s (#7)
   const lastTelemetryMs = state.ble?.lastTelemetryTimestampMs || 0;
-  const isStale =
+  const isTrainerStale =
     !state.bleStatus.trainerConnected ||
     (lastTelemetryMs > 0 && Date.now() - lastTelemetryMs > STALE_HARDWARE_MS);
 
-  if (isStale) {
+  const freshHr =
+    getFreshHardwareHr() ??
+    (!isTrainerStale && !state.bleStatus.hrConnected ? state.liveSensor.heartRateBpm : null);
+
+  if (isTrainerStale) {
     return {
       powerWatts: 0,
       cadenceRpm: 0,
       speedKmh: 0,
-      heartRateBpm: state.bleStatus.hrConnected ? state.liveSensor.heartRateBpm : null,
+      heartRateBpm: freshHr,
     };
   }
-  return { ...state.liveSensor };
+  return {
+    ...state.liveSensor,
+    heartRateBpm: freshHr,
+  };
 }
 
 function startTickLoop() {
@@ -776,6 +848,9 @@ function refreshCockpitUi(latestSample = state.liveSensor) {
     state.recentWatts.length > 0
       ? Math.round(state.recentWatts.reduce((a, b) => a + b, 0) / state.recentWatts.length)
       : watts;
+
+  // #45: Clearly show when current session is locked to simulator telemetry
+  $('ck-sim-badge')?.classList.toggle('hidden', st.rideSource !== 'simulator');
 
   $('ck-live-watts').textContent = String(watts);
   $('ck-3s-watts').textContent = `${avg3s} W`;
@@ -928,7 +1003,7 @@ function drawCockpitCanvas() {
   }
 }
 
-/* ---------- Post-Workout Analysis & Auto-Sync ---------- */
+/* ---------- Post-Workout Analysis, Safe Persistence & Auto-Sync (#40, #41) ---------- */
 async function finishAndAnalyzeSession() {
   if (!state.engine || state.isFinishing || state.engine.isFinalized()) return;
   const samples = state.engine.getSamples();
@@ -942,10 +1017,13 @@ async function finishAndAnalyzeSession() {
   void state.ble?.releaseLoad();
 
   try {
+    // 1. Write a final crash checkpoint BEFORE marking finalized or attempting history write (#40)
+    const finalCheckpoint = state.engine.toCheckpoint();
+    await window.roburDesktop.saveRideCheckpoint(finalCheckpoint).catch(() => {});
+
     state.engine.stopEarly();
     state.engine.markFinalized();
     syncMainRideActiveFlag();
-    await window.roburDesktop.clearRideCheckpoint().catch(() => {});
     $('btn-start-pause').textContent = '▶ Starta nytt pass';
 
     const sessionFtp = state.engine.ftpWatts || state.settings.ftpWatts;
@@ -968,31 +1046,61 @@ async function finishAndAnalyzeSession() {
       readiness: state.readiness,
     });
 
-    const deterministicTs = Date.parse(startedAtIso) || Date.now();
+    const rideId = /^ride-\d+$/.test(state.engine.rideId)
+      ? state.engine.rideId
+      : `ride-${Date.parse(startedAtIso) || Date.now()}`;
+
     state.lastCompleted = {
-      id: `ride-${deterministicTs}`,
+      id: rideId,
       rideSource,
       workoutTitle: state.selectedWorkout.title,
       startedAtIso,
       summary,
       samples,
       coaching,
+      roburSent: false,
+      stravaSent: false,
     };
 
-    await window.roburDesktop.appendHistory({
-      id: state.lastCompleted.id,
-      rideSource,
-      title: state.selectedWorkout.title,
-      date: localRideDate,
-      durationSec: summary.durationSec,
-      avgPowerWatts: summary.avgPowerWatts,
-      normalizedPowerWatts: summary.normalizedPowerWatts,
-      tss: summary.tss,
-      avgHrBpm: summary.avgHrBpm,
-    });
+    const initialUploads =
+      rideSource === 'simulator'
+        ? { robur: 'skipped_simulator', strava: 'skipped_simulator' }
+        : {
+            robur: state.settings.loggedIn ? 'pending' : 'skipped',
+            strava: state.strava.connected ? 'pending' : 'skipped',
+          };
 
+    // 2. Persist full ride payload + history summary; ONLY delete checkpoint if local save succeeds (#40, #41)
+    let savedLocally = false;
+    try {
+      await window.roburDesktop.saveCompletedRide(state.lastCompleted);
+      await window.roburDesktop.appendHistory({
+        id: rideId,
+        rideSource,
+        title: state.selectedWorkout.title,
+        date: localRideDate,
+        durationSec: summary.durationSec,
+        avgPowerWatts: summary.avgPowerWatts,
+        normalizedPowerWatts: summary.normalizedPowerWatts,
+        tss: summary.tss,
+        avgHrBpm: summary.avgHrBpm,
+        uploads: initialUploads,
+      });
+      savedLocally = true;
+    } catch (saveErr) {
+      showToast(
+        `Passet kunde inte sparas lokalt: ${cleanIpcError(saveErr)}. Exportera det som .TCX nu!`,
+        true
+      );
+    }
+
+    if (savedLocally) {
+      await window.roburDesktop.clearRideCheckpoint(finalCheckpoint.rideId).catch(() => {});
+    }
+
+    // 3. Always open analysis view and run cloud dispatch even if local disk write failed (#40)
     renderPostWorkoutAnalysis();
-    await renderHistoryList();
+    await renderHistoryList().catch(() => {});
     switchView('analysis');
 
     await runAutoDispatchForLastRide();
@@ -1031,6 +1139,10 @@ function updateRoburSyncUi(st) {
     $('an-robur-badge').textContent = '⚠ Fel vid sändning';
     box.textContent = `Kunde inte skicka automatiskt: ${st.error}`;
     retryBtn.classList.remove('hidden');
+  } else if (state.settings.loggedIn) {
+    $('an-robur-badge').textContent = 'Redo att skicka';
+    box.textContent = 'Inloggad — klicka nedan för att skicka passet till RoburformaAI.';
+    retryBtn.classList.remove('hidden');
   } else {
     $('an-robur-badge').textContent = 'Fristående';
     box.textContent = 'Ej inloggad på RoburformaAI — passet är sparat lokalt på datorn.';
@@ -1063,6 +1175,7 @@ function updateStravaSyncUi(st) {
         st.data?.activityUrl || 'https://www.strava.com/athlete/training'
       );
     });
+    retryBtn.classList.remove('hidden');
   } else if (st.status === 'sent') {
     $('an-strava-badge').textContent = st.data?.duplicate
       ? '✓ Redan på Strava'
@@ -1079,7 +1192,7 @@ function updateStravaSyncUi(st) {
     $('an-strava-badge').textContent = '⚠ Fel vid sändning';
     box.textContent = `Kunde inte skicka till Strava: ${st.error}`;
     retryBtn.classList.remove('hidden');
-    connectBtn.classList.remove('hidden');
+    if (!state.strava.connected) connectBtn.classList.remove('hidden');
   } else {
     $('an-strava-badge').textContent = 'Ej inloggad';
     box.textContent = 'Logga in på Strava så skickas alla pass automatiskt direkt vid avslutat pass.';
@@ -1087,33 +1200,59 @@ function updateStravaSyncUi(st) {
   }
 }
 
-async function runAutoDispatchForLastRide({ forceRoburOnly = false, forceStravaOnly = false } = {}) {
-  if (!state.lastCompleted) return;
+async function dispatchRideRecord(
+  rideRecord,
+  { forceRoburOnly = false, forceStravaOnly = false, updateAnalysisPanel = false } = {}
+) {
+  if (!rideRecord) return null;
   const doRobur = forceStravaOnly
     ? false
     : Boolean(state.settings.loggedIn && state.settings.autoUpload !== false);
   const doStrava = forceRoburOnly ? false : Boolean(state.strava.connected);
 
   const res = await dispatchCompletedWorkout({
-    completedRide: state.lastCompleted,
+    completedRide: rideRecord,
     roburConnected: doRobur,
     stravaConnected: doStrava,
     uploadRoburFn: (payload) => window.roburDesktop.uploadCompletedWorkout(payload),
     uploadStravaFn: (payload) => window.roburDesktop.uploadStravaTcx(payload),
     onRoburState: (st) => {
-      if (!forceStravaOnly) updateRoburSyncUi(st);
+      if (updateAnalysisPanel && !forceStravaOnly) updateRoburSyncUi(st);
     },
     onStravaState: (st) => {
-      if (!forceRoburOnly) updateStravaSyncUi(st);
+      if (updateAnalysisPanel && !forceRoburOnly) updateStravaSyncUi(st);
     },
   });
 
+  if (res.robur.status === 'sent') rideRecord.roburSent = true;
+  if (res.strava.status === 'sent') rideRecord.stravaSent = true;
+
+  if (/^ride-\d+$/.test(String(rideRecord.id || ''))) {
+    const patch = {};
+    if (!forceStravaOnly) patch.robur = res.robur.status;
+    if (!forceRoburOnly) patch.strava = res.strava.status;
+    await window.roburDesktop.updateRideUploads(rideRecord.id, patch).catch(() => {});
+    await renderHistoryList().catch(() => {});
+  }
+
   const sentTargets = [];
   if (res.robur.status === 'sent') sentTargets.push('RoburformaAI');
-  if (res.strava.status === 'sent' || res.strava.status === 'pending') sentTargets.push('Strava');
+  if (res.strava.status === 'sent') sentTargets.push('Strava');
   if (sentTargets.length > 0) {
     showToast(`Passet skickades automatiskt till ${sentTargets.join(' & ')}!`);
+  } else if (res.strava.status === 'pending') {
+    showToast('Passet har skickats till Strava och bearbetas i bakgrunden.');
   }
+  return res;
+}
+
+async function runAutoDispatchForLastRide({ forceRoburOnly = false, forceStravaOnly = false } = {}) {
+  if (!state.lastCompleted) return;
+  await dispatchRideRecord(state.lastCompleted, {
+    forceRoburOnly,
+    forceStravaOnly,
+    updateAnalysisPanel: true,
+  });
 }
 
 function renderPostWorkoutAnalysis() {
@@ -1180,29 +1319,111 @@ function renderPostWorkoutAnalysis() {
   refreshAccountAndModeUi();
 }
 
+async function exportRideAsTcx(rideObj) {
+  if (!rideObj) return;
+  const tcxXml = exportSessionTcx(rideObj);
+  const slug = String(rideObj.workoutTitle || 'kickr-pass')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-|-$/g, '');
+  const rideDate = localDateString(
+    rideObj.startedAtIso ? new Date(rideObj.startedAtIso) : new Date()
+  );
+  const res = await window.roburDesktop.saveTcxFile({
+    defaultFileName: `${rideDate}-${slug || 'kickr-pass'}.tcx`,
+    tcxXml,
+  });
+  if (res?.saved) showToast(`Sparade .TCX-fil: ${res.filePath}`);
+}
+
 async function renderHistoryList() {
   const list = await window.roburDesktop.listHistory();
   const wrap = $('history-list');
   wrap.innerHTML = '';
   if (!list || list.length === 0) {
     wrap.innerHTML = `<div class="empty-plan-box">Inga sparade pass på denna dator ännu.</div>`;
-    return;
+    return [];
   }
+
   list.forEach((item) => {
     const div = document.createElement('div');
     div.className = 'history-item';
-    const simTag = item.rideSource === 'simulator' ? ' · 🎮 Simulator' : '';
+    const isSim = item.rideSource === 'simulator';
+    const simTag = isSim ? ' · 🎮 Simulator' : '';
+    const hasRideFile = /^ride-\d+$/.test(String(item.id || ''));
+
+    const up = item.uploads || {};
+    const statusBadges = [];
+    if (!isSim) {
+      if (up.robur === 'sent') statusBadges.push('Robur ✓');
+      else if (up.robur === 'error') statusBadges.push('Robur ⚠');
+      if (up.strava === 'sent') statusBadges.push('Strava ✓');
+      else if (up.strava === 'pending') statusBadges.push('Strava ⏳');
+      else if (up.strava === 'error') statusBadges.push('Strava ⚠');
+    }
+    const syncText = statusBadges.length > 0 ? ` · ${escHtml(statusBadges.join(' · '))}` : '';
+
+    const canRetrySync =
+      hasRideFile &&
+      !isSim &&
+      ((state.settings.loggedIn && up.robur !== 'sent') ||
+        (state.strava.connected && up.strava !== 'sent'));
+
     div.innerHTML = `
       <div>
         <strong>${escHtml(item.title || 'Trainerpass')}</strong>
-        <div class="muted-xs">${escHtml(item.date || '')} · Tid ${escHtml(fmtDurationClock(item.durationSec))}${simTag}</div>
+        <div class="muted-xs">${escHtml(item.date || '')} · Tid ${escHtml(fmtDurationClock(item.durationSec))}${simTag}${syncText}</div>
       </div>
-      <div class="muted-sm">
-        NP <strong>${escHtml(item.normalizedPowerWatts || 0)} W</strong> · Snitt <strong>${escHtml(item.avgPowerWatts || 0)} W</strong> · Load <strong>${escHtml(item.tss || 0)} TSS</strong>${item.avgHrBpm ? ` · Puls <strong>${escHtml(item.avgHrBpm)} bpm</strong>` : ''}
+      <div style="display:flex; align-items:center; gap:0.75rem; flex-wrap:wrap;">
+        <div class="muted-sm">
+          NP <strong>${escHtml(item.normalizedPowerWatts || 0)} W</strong> · Snitt <strong>${escHtml(item.avgPowerWatts || 0)} W</strong> · Load <strong>${escHtml(item.tss || 0)} TSS</strong>${item.avgHrBpm ? ` · Puls <strong>${escHtml(item.avgHrBpm)} bpm</strong>` : ''}
+        </div>
+        ${hasRideFile ? `<button class="btn btn-secondary btn-sm" data-hist-tcx="${escHtml(item.id)}" type="button">💾 .TCX</button>` : ''}
+        ${canRetrySync ? `<button class="btn btn-primary btn-sm" data-hist-sync="${escHtml(item.id)}" type="button">🔄 Skicka</button>` : ''}
       </div>
     `;
     wrap.appendChild(div);
   });
+
+  wrap.querySelectorAll('[data-hist-tcx]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      try {
+        const fullRide = await window.roburDesktop.getCompletedRide(btn.dataset.histTcx);
+        if (!fullRide) {
+          showToast('Detta äldre pass saknar sparad 1 Hz-fil.', true);
+          return;
+        }
+        await exportRideAsTcx(fullRide);
+      } catch (err) {
+        showToast(cleanIpcError(err), true);
+      }
+    });
+  });
+
+  wrap.querySelectorAll('[data-hist-sync]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      btn.disabled = true;
+      try {
+        const fullRide = await window.roburDesktop.getCompletedRide(btn.dataset.histSync);
+        if (!fullRide) {
+          showToast('Kunde inte läsa passfilen för omsändning.', true);
+          return;
+        }
+        const histEntry = list.find((x) => x.id === fullRide.id);
+        await dispatchRideRecord(fullRide, {
+          forceRoburOnly: histEntry?.uploads?.strava === 'sent',
+          forceStravaOnly: histEntry?.uploads?.robur === 'sent',
+          updateAnalysisPanel: state.lastCompleted?.id === fullRide.id,
+        });
+      } catch (err) {
+        showToast(cleanIpcError(err), true);
+      } finally {
+        btn.disabled = false;
+      }
+    });
+  });
+
+  return list;
 }
 
 async function openSettingsModal() {
@@ -1236,12 +1457,18 @@ async function triggerDirectStravaLogin() {
       await openSettingsModal();
     }
     showToast(`Inloggad på Strava (${st.athleteName})! Alla pass skickas nu automatiskt.`);
-    if (state.lastCompleted && state.lastCompleted.rideSource !== 'simulator') {
+    if (
+      state.lastCompleted &&
+      state.lastCompleted.rideSource !== 'simulator' &&
+      !state.lastCompleted.stravaSent
+    ) {
       await runAutoDispatchForLastRide({ forceStravaOnly: true });
     }
+    await renderHistoryList().catch(() => {});
   } catch (err) {
-    if (!String(err.message).includes('stängdes')) {
-      showToast(err.message || 'Strava-inloggningen avbröts.', true);
+    const msg = cleanIpcError(err, 'Strava-inloggningen avbröts.');
+    if (!msg.includes('stängdes')) {
+      showToast(msg, true);
     }
   }
 }
@@ -1260,6 +1487,15 @@ function setupBluetoothManager() {
   state.ble = new BleHardwareManager({
     autoReconnect: true,
     onControlWarning: (msg) => showToast(msg, true),
+    onHrDisconnect: () =>
+      showToast('Pulsbandet tappade anslutningen – försöker återansluta...', true),
+    onReconnectFailed: (kind) =>
+      showToast(
+        kind === 'hr'
+          ? 'Kunde inte återansluta pulsbandet – anslut det igen i toppraden.'
+          : 'Kunde inte återansluta KICKR – anslut den igen i toppraden.',
+        true
+      ),
     onTrainerUnexpectedDisconnect: () => {
       if (
         state.engine &&
@@ -1322,7 +1558,7 @@ function setupBluetoothManager() {
   });
 }
 
-/* ---------- Crash-Recovery Checkpoint Banner (#12) ---------- */
+/* ---------- Crash-Recovery Checkpoint Banner (#12, #46) ---------- */
 async function checkPendingRideCheckpoint() {
   const cp = await window.roburDesktop.loadRideCheckpoint?.().catch?.(() => null);
   if (!cp || !cp.workout || !Array.isArray(cp.samples) || cp.samples.length === 0) return;
@@ -1338,6 +1574,11 @@ async function checkPendingRideCheckpoint() {
 async function initApp() {
   setupBluetoothManager();
 
+  window.roburDesktop.onRoburSessionExpired?.(() => {
+    clearRoburClientState();
+    showToast('Din session på RoburformaAI har gått ut — logga in på nytt för autosynk.', true);
+  });
+
   const [savedSettings, stravaStatus, savedCustom] = await Promise.all([
     window.roburDesktop.loadSettings(),
     window.roburDesktop.getStravaStatus(),
@@ -1347,23 +1588,38 @@ async function initApp() {
   state.settings = { ...state.settings, ...savedSettings };
   state.strava = stravaStatus;
   state.savedCustomWorkouts = savedCustom || [];
-  state.hrZones = computeLocalHrZones(state.settings.maxHr, state.settings.restingHr);
-  state.simulator.updateAthlete(state.settings);
-  // Pass persist=false on startup so we don't perform unnecessary disk writes (#10)
+  onAthleteProfileUpdated(savedSettings?.customHrZones);
   setSimulatorEnabled(state.settings.useSimulator, false);
   refreshAccountAndModeUi();
 
   if (savedSettings?.decryptionWarning) {
     showToast(
-      'Sparade inloggningsuppgifter kunde inte dekrypteras på denna Windows-profil — din atletprofil har behållits. Logga in på nytt vid behov.',
+      'Sparade inloggningsuppgifter kunde inte dekrypteras på denna Windows-profil — din atletprofil har behållits.',
       true
     );
+  }
+  if (Array.isArray(savedSettings?.storageWarnings) && savedSettings.storageWarnings.length > 0) {
+    showToast(savedSettings.storageWarnings.join(' '), true);
   }
 
   $('btn-resume-checkpoint')?.addEventListener('click', () => {
     const cp = state.recoveredCheckpoint;
-    $('recovery-banner')?.classList.add('hidden');
     if (!cp) return;
+    if (
+      hasActiveUnfinishedRide() &&
+      !window.confirm('Ett pass pågår redan. Vill du avbryta det och återställa det sparade passet?')
+    ) {
+      return;
+    }
+    const prevRideId = hasActiveUnfinishedRide() ? state.engine?.rideId : null;
+    stopTickLoop();
+    void state.ble?.releaseLoad();
+    if (prevRideId && prevRideId !== cp.rideId) {
+      window.roburDesktop.clearRideCheckpoint(prevRideId).catch(() => {});
+    }
+
+    state.recoveredCheckpoint = null;
+    $('recovery-banner')?.classList.add('hidden');
     state.selectedWorkout = cp.workout;
     state.engine = WorkoutSessionEngine.restoreFromCheckpoint(cp);
     state.recentWatts = [];
@@ -1382,10 +1638,31 @@ async function initApp() {
     showToast('Passet har återställts i pausat läge — tryck på Fortsätt eller Avsluta & Spara!');
   });
 
-  $('btn-discard-checkpoint')?.addEventListener('click', () => {
+  $('btn-save-checkpoint-now')?.addEventListener('click', async () => {
+    const cp = state.recoveredCheckpoint;
+    if (!cp) return;
+    if (
+      hasActiveUnfinishedRide() &&
+      !window.confirm('Ett pass pågår. Vill du avbryta det för att slutföra och spara det avbrutna passet?')
+    ) {
+      return;
+    }
+    stopTickLoop();
     state.recoveredCheckpoint = null;
     $('recovery-banner')?.classList.add('hidden');
-    window.roburDesktop.clearRideCheckpoint().catch(() => {});
+    state.selectedWorkout = cp.workout;
+    state.engine = WorkoutSessionEngine.restoreFromCheckpoint(cp);
+    await finishAndAnalyzeSession();
+  });
+
+  $('btn-discard-checkpoint')?.addEventListener('click', () => {
+    const cp = state.recoveredCheckpoint;
+    state.recoveredCheckpoint = null;
+    $('recovery-banner')?.classList.add('hidden');
+    if (cp?.rideId) {
+      // Only delete the recovered checkpoint, never an active new ride (#46)
+      window.roburDesktop.clearRideCheckpoint(cp.rideId).catch(() => {});
+    }
   });
 
   window.addEventListener('beforeunload', () => {
@@ -1399,7 +1676,7 @@ async function initApp() {
   $('inp-search-workout').addEventListener('input', renderLibraryViews);
   $('sel-zone-filter').addEventListener('change', renderLibraryViews);
 
-  // BLE Hardware
+  // BLE Hardware (#45: warn & offer restart if connecting KICKR during a simulator ride!)
   $('btn-connect-trainer').addEventListener('click', async () => {
     $('ble-picker-title').textContent = 'Välj din Wahoo KICKR';
     $('ble-device-list').innerHTML = `<div class="ble-scanning-placeholder">📡 Söker efter Wahoo KICKR...</div>`;
@@ -1408,9 +1685,24 @@ async function initApp() {
       const info = await state.ble.connectTrainer();
       $('modal-ble-picker').classList.add('hidden');
       setSimulatorEnabled(false);
+
+      if (hasActiveUnfinishedRide() && state.engine.getState().rideSource === 'simulator') {
+        pauseCurrentSession();
+        const simRideId = state.engine.rideId;
+        const restartWithKickr = window.confirm(
+          'Du kör ett simulatorpass. Vill du börja om passet med din KICKR så att riktiga värden spelas in och synkas?'
+        );
+        if (restartWithKickr) {
+          await window.roburDesktop.clearRideCheckpoint(simRideId).catch(() => {});
+          loadWorkoutIntoCockpit(state.selectedWorkout, 'erg', { confirmIfActive: false });
+          showToast(`Passet har nollställts för ${info?.name || 'Wahoo KICKR'} — tryck på Starta pass!`);
+          return;
+        }
+      }
+
       if (info?.canControl === false) {
         showToast(
-          `Ansluten till ${info.name} (endast effektmätning — denna sensor har inte FTMS/Wahoo-styrning).`
+          `Ansluten till ${info.name} (endast effektmätning — denna sensor har inte aktiv motståndsstyrning).`
         );
       } else {
         showToast(`Ansluten till ${info?.name || 'Wahoo KICKR'}!`);
@@ -1418,7 +1710,7 @@ async function initApp() {
     } catch (err) {
       $('modal-ble-picker').classList.add('hidden');
       if (!/cancel/i.test(String(err?.message || ''))) {
-        showToast(`Bluetooth-anslutning misslyckades: ${err.message}`, true);
+        showToast(`Bluetooth-anslutning misslyckades: ${cleanIpcError(err)}`, true);
       }
     }
   });
@@ -1434,7 +1726,7 @@ async function initApp() {
     } catch (err) {
       $('modal-ble-picker').classList.add('hidden');
       if (!/cancel/i.test(String(err?.message || ''))) {
-        showToast(`Kunde inte ansluta pulsmätare: ${err.message}`, true);
+        showToast(`Kunde inte ansluta pulsmätare: ${cleanIpcError(err)}`, true);
       }
     }
   });
@@ -1474,6 +1766,7 @@ async function initApp() {
       refreshAccountAndModeUi();
       showToast(`Inloggad på RoburformaAI som ${res.email}!`);
       await syncWithRoburForma();
+      await sendLastRideAfterRoburLogin();
     } catch {
       // closed window
     }
@@ -1486,12 +1779,8 @@ async function initApp() {
 
   $('btn-robur-logout').addEventListener('click', async () => {
     await window.roburDesktop.logoutRobur();
-    state.settings.loggedIn = false;
-    state.settings.email = '';
-    state.plannedWorkouts = [];
+    clearRoburClientState();
     $('modal-robur-login').classList.add('hidden');
-    refreshAccountAndModeUi();
-    renderLibraryViews();
     showToast('Du har loggat ut från RoburformaAI och kör nu fristående.');
   });
 
@@ -1508,15 +1797,21 @@ async function initApp() {
   });
 
   $('btn-save-profile-only').addEventListener('click', async () => {
+    const newMaxHr = Number($('set-maxhr').value) || 186;
+    const newRestHr = Number($('set-resthr').value) || 55;
+    const hrChanged =
+      newMaxHr !== state.settings.maxHr || newRestHr !== state.settings.restingHr;
+
     const partial = {
       ftpWatts: Number($('set-ftp').value) || 200,
       weightKg: Number($('set-weight').value) || 78,
-      maxHr: Number($('set-maxhr').value) || 186,
-      restingHr: Number($('set-resthr').value) || 55,
+      maxHr: newMaxHr,
+      restingHr: newRestHr,
+      ...(hrChanged ? { customHrZones: null } : {}),
     };
     const updated = await window.roburDesktop.saveSettings(partial);
     state.settings = { ...state.settings, ...updated };
-    onAthleteProfileUpdated();
+    onAthleteProfileUpdated(hrChanged ? null : undefined);
     $('modal-settings').classList.add('hidden');
     refreshAccountAndModeUi();
     renderLibraryViews();
@@ -1529,6 +1824,7 @@ async function initApp() {
     state.strava = await window.roburDesktop.disconnectStrava();
     refreshAccountAndModeUi();
     await openSettingsModal();
+    await renderHistoryList().catch(() => {});
     showToast('Utloggad från Strava.');
   });
 
@@ -1573,7 +1869,7 @@ async function initApp() {
       renderLibraryViews();
       showToast(`Sparade "${wo.title}"!`);
     } catch (err) {
-      showToast(err.message || 'Kunde inte spara passet.', true);
+      showToast(cleanIpcError(err, 'Kunde inte spara passet.'), true);
     }
   });
 
@@ -1606,7 +1902,7 @@ async function initApp() {
         showToast(`Importerade och sparade "${wo.title}"${warnSuffix} — redo att köra!`);
       }
     } catch (err) {
-      showToast(err.message || 'Kunde inte läsa .ZWO-filen.', true);
+      showToast(cleanIpcError(err, 'Kunde inte läsa .ZWO-filen.'), true);
     }
   });
 
@@ -1693,22 +1989,10 @@ async function initApp() {
 
   $('btn-export-tcx').addEventListener('click', async () => {
     if (!state.lastCompleted) return;
-    const tcxXml = exportSessionTcx(state.lastCompleted);
-    const slug = state.lastCompleted.workoutTitle
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, '-')
-      .replace(/^-|-$/g, '');
-    const rideDate = localDateString(
-      state.lastCompleted.startedAtIso ? new Date(state.lastCompleted.startedAtIso) : new Date()
-    );
-    const res = await window.roburDesktop.saveTcxFile({
-      defaultFileName: `${rideDate}-${slug || 'kickr-pass'}.tcx`,
-      tcxXml,
-    });
-    if (res?.saved) showToast(`Sparade .TCX-fil: ${res.filePath}`);
+    await exportRideAsTcx(state.lastCompleted);
   });
 
-  // Safe Cockpit Keyboard Shortcuts (#25)
+  // Safe Cockpit Keyboard Shortcuts (#25, #53)
   window.addEventListener('keydown', (e) => {
     const activeEl = e.target || document.activeElement;
     if (activeEl?.isContentEditable && e.key !== 'Escape') return;
@@ -1724,6 +2008,11 @@ async function initApp() {
     });
 
     if (!action) return;
+    if (action === 'swallow') {
+      // #53: Prevent held Spacebar from activating focused cockpit buttons!
+      e.preventDefault();
+      return;
+    }
     if (action === 'close_modals') {
       closeAllModals();
     } else if (action === 'toggle_pause') {
@@ -1749,8 +2038,21 @@ async function initApp() {
   renderLibraryViews();
   loadWorkoutIntoCockpit(state.selectedWorkout, 'erg', { confirmIfActive: false });
   switchView('library');
-  await renderHistoryList();
+  const historyItems = await renderHistoryList().catch(() => []);
   await checkPendingRideCheckpoint();
+
+  // #41: Notify on startup if any non-simulator rides have failed/unsent uploads while connected
+  const unsentCount = historyItems.filter(
+    (h) =>
+      h.rideSource !== 'simulator' &&
+      ((state.settings.loggedIn && h.uploads?.robur === 'error') ||
+        (state.strava.connected && h.uploads?.strava === 'error'))
+  ).length;
+  if (unsentCount > 0) {
+    showToast(
+      `${unsentCount} tidigare pass har inte synkats ännu — öppna "Analys & Historik" och klicka på "🔄 Skicka".`
+    );
+  }
 
   if (state.settings.loggedIn) {
     syncWithRoburForma();

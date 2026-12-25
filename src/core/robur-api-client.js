@@ -1,6 +1,11 @@
-import { normalizeRoburPlannedWorkout } from './workout-parser.js';
+import {
+  normalizeRoburPlannedWorkout,
+  isValidHrZones,
+  computeLocalHrZones,
+} from './workout-parser.js';
 import { formatRoburActivityPayload } from './workout-analytics.js';
-import { localDateString } from './format.js';
+import { localDateString, detailToText } from './format.js';
+import { sanitizeSessionCookie } from './robur-auth-service.js';
 
 const DEFAULT_BASE_URL = 'https://app.roburformaai.app/api/v1/external';
 
@@ -10,58 +15,41 @@ function timeoutSignal(ms = 30_000) {
     : undefined;
 }
 
-function buildDefaultHrZones(maxHr = 186, restingHr = 55) {
-  const reserve = Math.max(40, maxHr - restingHr);
-  const bounds = [
-    [0.50, 0.60],
-    [0.60, 0.70],
-    [0.70, 0.80],
-    [0.80, 0.90],
-    [0.90, 1.00],
-  ];
-  return bounds.map(([lo, hi], idx) => ({
-    zone: idx + 1,
-    name: `Z${idx + 1}`,
-    min_bpm: Math.round(restingHr + reserve * lo),
-    max_bpm: Math.round(restingHr + reserve * hi),
-  }));
-}
-
-function isCyclingOrEnduranceSession(item) {
+export function isCyclingOrEnduranceSession(item) {
+  if (!item || typeof item !== 'object') return false;
   const kind = String(
     item.sport || item.activity_type || item.type || item.category || ''
   ).toLowerCase();
   const title = String(item.title || item.name || '').toLowerCase();
 
-  // Reject non-cycling endurance sports first (#27: running, swimming, rowing, skiing, walking)
+  // 1. If sport/type is explicitly cycling/indoor trainer, always keep regardless of title words (#49)
+  if (/cycl|bike|ride|cykel|spin|trainer|zwift|virtual/.test(kind)) {
+    return true;
+  }
+
+  // 2. Reject explicit non-cycling sports (#27, #49)
   if (
-    /run|löp|jogg|swim|sim(ning|pass)?\b|walk|promenad|hik|vandr|row|rodd|\bski|skid/.test(
+    /run|löp|jogg|swim|sim(ning|pass)?\b|walk|promenad|hik|vandr|row|rodd|\bski|skid|strength|styrk|gym|hevy|yoga|mobility|rörlighet|pilates|stretching/.test(
       kind
     )
   ) {
     return false;
   }
 
-  if (
-    /strength|styrk|gym|hevy|yoga|mobility|rörlighet|pilates|stretching/.test(
-      `${kind} ${title}`
-    )
-  ) {
-    return false;
-  }
-
+  // 3. Only inspect title when sport/kind is empty or generic ("cardio"/"endurance")
   if (!kind) {
     if (
-      /\b(löpning|löppass|running|simning|simpass|swimming|roddpass)\b/.test(title)
+      /\b(löpning|löppass|running|simning|simpass|swimming|roddpass|styrkepass|helkropp|gym|hevy|yoga|pilates|stretching)\b/.test(
+        title
+      ) ||
+      /strength|styrk/.test(title)
     ) {
       return false;
     }
     return true;
   }
 
-  return /cycl|bike|ride|cykel|spin|trainer|zwift|virtual|cardio|endurance|kondition|vo2|threshold/.test(
-    `${kind} ${title}`
-  );
+  return /cardio|endurance|kondition|vo2|threshold/.test(`${kind} ${title}`);
 }
 
 function extractNumber(obj, paths) {
@@ -85,7 +73,7 @@ export class RoburFormaClient {
     fetchFn = globalThis.fetch,
   } = {}) {
     this.setApiKey(apiKey);
-    this.sessionCookie = String(sessionCookie || '').trim();
+    this.sessionCookie = sanitizeSessionCookie(sessionCookie);
     this.baseUrl = String(baseUrl || DEFAULT_BASE_URL).replace(/\/+$/, '');
     this.fetchFn = fetchFn;
   }
@@ -98,7 +86,8 @@ export class RoburFormaClient {
   }
 
   _headers() {
-    if (!this.apiKey && !this.sessionCookie) {
+    const cleanCookie = sanitizeSessionCookie(this.sessionCookie);
+    if (!this.apiKey && !cleanCookie) {
       throw new Error('Du är inte inloggad på RoburformaAI ännu.');
     }
     const headers = {
@@ -109,8 +98,8 @@ export class RoburFormaClient {
     if (this.apiKey) {
       headers.Authorization = `Bearer ${this.apiKey}`;
     }
-    if (this.sessionCookie) {
-      headers.Cookie = this.sessionCookie;
+    if (cleanCookie) {
+      headers.Cookie = cleanCookie;
     }
     return headers;
   }
@@ -138,7 +127,8 @@ export class RoburFormaClient {
       let detail = '';
       try {
         const errJson = await res.json();
-        detail = errJson?.detail ? ` (${errJson.detail})` : '';
+        const txt = detailToText(errJson?.detail);
+        detail = txt ? ` (${txt})` : '';
       } catch {
         // ignore
       }
@@ -235,28 +225,45 @@ export class RoburFormaClient {
         ? hrData.heart_rate_zones
         : null;
 
-    const hrZones =
+    const candidateZones =
       rawZones && rawZones.length >= 5
         ? rawZones.slice(0, 5).map((z, idx) => ({
-            zone: z.zone || idx + 1,
-            name: z.name || `Z${idx + 1}`,
-            min_bpm: Number(z.min_bpm ?? z.min ?? z.low ?? 0),
-            max_bpm: Number(z.max_bpm ?? z.max ?? z.high ?? maxHr),
+            zone: z?.zone || idx + 1,
+            name: z?.name || `Z${idx + 1}`,
+            min_bpm: Number(z?.min_bpm ?? z?.min ?? z?.low ?? 0),
+            max_bpm: Number(z?.max_bpm ?? z?.max ?? z?.high ?? maxHr),
           }))
-        : buildDefaultHrZones(maxHr, restingHr);
+        : null;
 
-    const rawSessions =
-      planData.sessions ||
-      planData.planned_workouts ||
-      planData.workouts ||
-      planData.plan ||
-      planData.items ||
+    const hasRemoteHrZones = isValidHrZones(candidateZones);
+    const hrZones = hasRemoteHrZones
+      ? candidateZones
+      : computeLocalHrZones(maxHr, restingHr);
+
+    const candidateSessions =
+      planData?.sessions ||
+      planData?.planned_workouts ||
+      planData?.workouts ||
+      planData?.plan ||
+      planData?.items ||
       (Array.isArray(planData) ? planData : []);
+    const rawSessions = Array.isArray(candidateSessions) ? candidateSessions : [];
 
-    const plannedWorkouts = rawSessions
-      .filter((item) => item && item.status !== 'done' && item.status !== 'skipped_illness')
-      .filter(isCyclingOrEnduranceSession)
-      .map((item) => normalizeRoburPlannedWorkout(item, ftpWatts));
+    // Isolate per-workout parsing errors so one bad planned session never aborts sync (#49)
+    const plannedWorkouts = [];
+    const skippedWorkouts = [];
+    for (const item of rawSessions) {
+      if (!item || item.status === 'done' || item.status === 'skipped_illness') continue;
+      if (!isCyclingOrEnduranceSession(item)) continue;
+      try {
+        plannedWorkouts.push(normalizeRoburPlannedWorkout(item, ftpWatts));
+      } catch (err) {
+        skippedWorkouts.push({
+          title: item?.title || item?.name || 'Namnlöst pass',
+          reason: err?.message || 'Kunde inte tolkas',
+        });
+      }
+    }
 
     const summaryDays =
       summaryData.days ||
@@ -296,11 +303,14 @@ export class RoburFormaClient {
         weightKg: Boolean(remoteWeight),
         maxHr: Boolean(remoteMaxHr),
         restingHr: Boolean(remoteRestingHr),
+        hrZones: hasRemoteHrZones,
       },
       hrZones,
+      hasRemoteHrZones,
       readiness,
       readinessWarning: !summaryRes.ok,
       plannedWorkouts,
+      skippedWorkouts,
     };
   }
 
@@ -347,7 +357,6 @@ export class RoburFormaClient {
 export function generatePostWorkoutCoaching({ summary, readiness = {} }) {
   const insights = [];
 
-  // 1. Intensity & Load headline
   let headline = 'Väl genomfört trainerpass!';
   if (summary.intensityFactor >= 0.95) {
     headline = 'Högintensivt tröskel-/VO2max-pass med stark belastning';
@@ -363,7 +372,6 @@ export function generatePostWorkoutCoaching({ summary, readiness = {} }) {
     `Belastning: Load/TSS ${summary.tss} (IF ${summary.intensityFactor}) med Weighted/Normalized Power ${summary.normalizedPowerWatts} W (snitt ${summary.avgPowerWatts} W).`
   );
 
-  // 2. Interval compliance
   const targetedBlocks = (summary.blockSplits || []).filter(
     (b) => b.compliancePct != null
   );
@@ -377,7 +385,6 @@ export function generatePostWorkoutCoaching({ summary, readiness = {} }) {
     );
   }
 
-  // 3. Heart rate & Aerobic decoupling (Pw:Hr)
   if (summary.avgHrBpm) {
     if (summary.aerobicDecouplingPct != null) {
       if (summary.aerobicDecouplingPct <= 5.0) {
@@ -398,17 +405,17 @@ export function generatePostWorkoutCoaching({ summary, readiness = {} }) {
     }
   }
 
-  // 4. Readiness context from RoburformaAI
+  // #56: Never claim the ride is already synced before dispatch completes
   if (readiness?.bodyBattery || readiness?.hrv) {
     const parts = [];
     if (readiness.hrv) parts.push(`HRV ${readiness.hrv} ms`);
     if (readiness.bodyBattery) parts.push(`Body Battery ${readiness.bodyBattery}`);
     insights.push(
-      `Återhämtningskontext (från RoburformaAI): Ingångsstatus ${parts.join(', ')}. Passet är synkat till din aktivitetslogg där AI-coachen nu kan djupanalysera passet mot din 14-dagarsplan.`
+      `Återhämtningskontext (från RoburformaAI): Ingångsstatus ${parts.join(', ')}. Se synkpanelen intill för aktuell överföringsstatus till din 14-dagarsplan.`
     );
   } else {
     insights.push(
-      `Passet är sparat lokalt med full 1 Hz effekt-, puls- och intervalldata — redo att exporteras som .TCX eller skickas till Strava och/eller RoburformaAI.`
+      `Passet har full 1 Hz effekt-, puls- och intervalldata — redo för .TCX-export samt synkning till Strava och/eller RoburformaAI.`
     );
   }
 

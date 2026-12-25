@@ -16,8 +16,7 @@ const child = spawn(electronExe, ['.', ...process.argv.slice(2)], {
   detached: false,
 });
 
-child.on('error', (err) => {
-  console.error('Failed to start Electron:', err);
+child.on('error', () => {
   process.exit(1);
 });
 

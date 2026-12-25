@@ -1,5 +1,5 @@
 /**
- * Hardened workout parser, power zone classifier, .zwo XML parser,
+ * Hardened workout parser, power zone classifier, linear O(n) .zwo XML parser,
  * standalone custom workout builder, and RoburformaAI planned-session normalizer.
  */
 
@@ -20,6 +20,12 @@ const MAX_PCT_FTP = 2.5;
 const MIN_BLOCK_SEC = 5;
 const MAX_BLOCK_SEC = 21600; // 6 hours
 
+function randomHex8() {
+  const bytes = new Uint8Array(4);
+  globalThis.crypto.getRandomValues(bytes);
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
 function clampPct(value, fallback = 0.6) {
   const n = Number(value);
   if (!Number.isFinite(n) || n <= 0) return fallback;
@@ -35,15 +41,41 @@ function assertValidRepeat(rawRepeat) {
   return Math.round(n);
 }
 
+function safeCodePointToChar(cp) {
+  if (
+    Number.isInteger(cp) &&
+    cp > 0 &&
+    cp <= 0x10ffff &&
+    !(cp >= 0xd800 && cp <= 0xdfff)
+  ) {
+    return String.fromCodePoint(cp);
+  }
+  return '\uFFFD';
+}
+
 function decodeXmlEntities(text) {
   return String(text || '')
-    .replace(/&#(\d+);/g, (_m, dec) => String.fromCodePoint(Number(dec)))
-    .replace(/&#x([0-9a-f]+);/gi, (_m, hex) => String.fromCodePoint(parseInt(hex, 16)))
+    .replace(/&#(\d+);/g, (_m, dec) => safeCodePointToChar(Number(dec)))
+    .replace(/&#x([0-9a-f]+);/gi, (_m, hex) => safeCodePointToChar(parseInt(hex, 16)))
     .replace(/&lt;/g, '<')
     .replace(/&gt;/g, '>')
     .replace(/&quot;/g, '"')
     .replace(/&apos;/g, "'")
     .replace(/&amp;/g, '&');
+}
+
+function stripXmlComments(text) {
+  const src = String(text || '');
+  let out = '';
+  let pos = 0;
+  for (;;) {
+    const start = src.indexOf('<!--', pos);
+    if (start === -1) return out + src.slice(pos);
+    out += src.slice(pos, start);
+    const end = src.indexOf('-->', start + 4);
+    if (end === -1) return out;
+    pos = end + 3;
+  }
 }
 
 export function classifyPowerZone(pctFtp) {
@@ -52,6 +84,24 @@ export function classifyPowerZone(pctFtp) {
     if (pct <= zone.maxPct) return zone;
   }
   return POWER_ZONES[POWER_ZONES.length - 1];
+}
+
+export function isValidHrZones(zones) {
+  if (!Array.isArray(zones) || zones.length !== 5) return false;
+  for (let i = 0; i < 5; i++) {
+    const z = zones[i];
+    if (!z || typeof z !== 'object') return false;
+    const lo = Number(z.min_bpm);
+    const hi = Number(z.max_bpm);
+    if (!Number.isFinite(lo) || !Number.isFinite(hi)) return false;
+    if (lo < 0 || hi > 260 || lo >= hi) return false;
+    if (i > 0) {
+      const prevLo = Number(zones[i - 1].min_bpm);
+      const prevHi = Number(zones[i - 1].max_bpm);
+      if (lo < prevLo || hi <= prevHi) return false;
+    }
+  }
+  return true;
 }
 
 export function computeLocalHrZones(maxHr = 186, restingHr = 55) {
@@ -93,9 +143,11 @@ function parseAttrMap(attrStr) {
 }
 
 function extractXmlText(xml, tagName) {
-  const re = new RegExp(`<${tagName}[^>]*>([\\s\\S]*?)<\\/${tagName}>`, 'i');
-  const m = re.exec(xml);
-  return m ? m[1].trim() : '';
+  const open = new RegExp(`<${tagName}(?:\\s[^<>]*)?>`, 'i').exec(xml);
+  if (!open || open[0].endsWith('/>')) return '';
+  const start = open.index + open[0].length;
+  const end = xml.toLowerCase().indexOf(`</${tagName.toLowerCase()}>`, start);
+  return end === -1 ? '' : xml.slice(start, end).trim();
 }
 
 export function finalizeWorkout({
@@ -172,7 +224,7 @@ export function finalizeWorkout({
   const primaryZone = POWER_ZONES.find((z) => z.id === primaryZoneId) || POWER_ZONES[1];
 
   return {
-    id: id || `wo-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+    id: id || `wo-${Date.now()}-${randomHex8()}`,
     title: title || 'Cykelpass',
     description,
     why,
@@ -288,8 +340,8 @@ const KNOWN_ZWO_BLOCK_TAGS = new Set([
 ]);
 
 export function parseZwoWorkout(xmlString, { id, source = 'zwo' } = {}) {
-  // 1. Strip XML comments first (#26)
-  const xml = String(xmlString || '').replace(/<!--[\s\S]*?-->/g, '');
+  // 1. Strip XML comments in linear O(n) time (#26, #55)
+  const xml = stripXmlComments(xmlString);
   const title = decodeXmlEntities(extractXmlText(xml, 'name')) || 'Importerat ZWO-pass';
   const description = decodeXmlEntities(extractXmlText(xml, 'description')) || '';
   const workoutBody = extractXmlText(xml, 'workout');
@@ -299,11 +351,12 @@ export function parseZwoWorkout(xmlString, { id, source = 'zwo' } = {}) {
   }
 
   const warnings = [];
-  const anyTagRegex = /<([A-Za-z0-9_:-]+)\b([^>]*?)(?:\/>|>[\s\S]*?<\/\1>)/g;
+  // Match start/self-closing tags in linear O(n) time without backtracking (#55)
+  const startTagRegex = /<([A-Za-z][A-Za-z0-9_:-]*)([^<>]*)>/g;
   const rawBlocks = [];
   let m;
 
-  while ((m = anyTagRegex.exec(workoutBody)) !== null) {
+  while ((m = startTagRegex.exec(workoutBody)) !== null) {
     const rawTagName = m[1];
     const tag = rawTagName.toLowerCase();
     const attrs = parseAttrMap(m[2]);
@@ -451,7 +504,112 @@ function inferPctFromTextOrZone(text = '') {
   return 0.68;
 }
 
+function parseDurationMinutes(rawVal, fallback = 60) {
+  if (typeof rawVal === 'number' && Number.isFinite(rawVal) && rawVal > 0) {
+    return rawVal;
+  }
+  const str = String(rawVal ?? '').trim();
+  if (!str) return fallback;
+  const numMatch = /(\d+(?:[.,]\d+)?)/.exec(str);
+  if (!numMatch) return fallback;
+  const val = Number(numMatch[1].replace(',', '.'));
+  if (!Number.isFinite(val) || val <= 0) return fallback;
+  if (/\b(?:h|tim(?:me|mar)?)\b/i.test(str) && !/min/i.test(str)) {
+    return val * 60;
+  }
+  return val;
+}
+
+function extractPowerPctFromClause(clause) {
+  const pctGlobalRe = /(\d{2,3})(?:\s*[-–]\s*(\d{2,3}))?\s*%/g;
+  let m;
+  while ((m = pctGlobalRe.exec(clause)) !== null) {
+    const after = clause.slice(m.index + m[0].length);
+    // Skip heart rate percentages like "90-95% av maxpuls", "90% HRmax", "85% puls" (#48)
+    if (/^\s*(?:av\s+)?(?:max\s*puls|puls\b|hr(?:max)?\b|mhr\b)/i.test(after)) {
+      continue;
+    }
+    const lo = Number(m[1]);
+    const hi = m[2] ? Number(m[2]) : lo;
+    return clampPct((lo + hi) / 200, 0.9);
+  }
+  return null;
+}
+
+function extractIntervalWorkPct(sourceText, matchIndex, matchLen, combinedText) {
+  const afterInterval = sourceText.slice(matchIndex + matchLen);
+  // 1. Immediate interval segment right after NxM up to comma/period or rest/warmup keyword (#48)
+  const immediateStop = afterInterval.search(
+    /[,.;\n]|\b(?:vila|återhämtning|rest|recovery|uppvärm|warm|nedvarv|cool)\b/i
+  );
+  const immediateClause =
+    immediateStop === -1 ? afterInterval : afterInterval.slice(0, immediateStop);
+  const directPct = extractPowerPctFromClause(immediateClause);
+  if (directPct != null) return directPct;
+
+  // 2. Explicit work clause anywhere after NxM (e.g. "6x3 min, vila 2 min på 50%, arbete 115%")
+  const clauses = afterInterval.split(/[,.;\n]+/);
+  for (const cl of clauses) {
+    if (/\b(?:vila|återhämtning|rest|recovery|uppvärm|warm|nedvarv|cool)\b/i.test(cl)) {
+      continue;
+    }
+    if (/\b(?:arbete|intervall(?:er)?|work|on|ftp)\b/i.test(cl)) {
+      const workPct = extractPowerPctFromClause(cl);
+      if (workPct != null) return workPct;
+    }
+  }
+
+  return inferPctFromTextOrZone(combinedText);
+}
+
+function buildSafeSteadyBlocks(totalSec, combinedText, warnings, customWarning = '') {
+  let targetPct = inferPctFromTextOrZone(combinedText);
+  if (targetPct > 0.75) {
+    targetPct = 0.70;
+    warnings.push(
+      customWarning ||
+        'Intervalldetaljer kunde inte tolkas automatiskt ur texten – skapades som säker Zon 2-distans.'
+    );
+  } else if (customWarning) {
+    warnings.push(customWarning);
+  }
+
+  const warmSec = Math.min(600, Math.round(totalSec * 0.15));
+  const coolSec = Math.min(480, Math.round(totalSec * 0.12));
+  const mainSec = Math.max(300, totalSec - warmSec - coolSec);
+
+  return [
+    {
+      type: 'warmup',
+      label: 'Uppvärmning',
+      durationSec: warmSec,
+      powerStartPct: 0.48,
+      powerEndPct: Math.min(0.75, targetPct),
+      isRamp: true,
+    },
+    {
+      type: 'steady',
+      label: classifyPowerZone(targetPct).svLabel,
+      durationSec: mainSec,
+      powerStartPct: targetPct,
+      powerEndPct: targetPct,
+    },
+    {
+      type: 'cooldown',
+      label: 'Nedvarvning',
+      durationSec: coolSec,
+      powerStartPct: Math.min(0.68, targetPct),
+      powerEndPct: 0.45,
+      isRamp: true,
+    },
+  ];
+}
+
 export function normalizeRoburPlannedWorkout(planItem, fallbackFtp = 200) {
+  if (!planItem || typeof planItem !== 'object') {
+    throw new Error('Ogiltigt träningspassobjekt.');
+  }
+
   const title =
     planItem.title ||
     planItem.name ||
@@ -470,6 +628,9 @@ export function normalizeRoburPlannedWorkout(planItem, fallbackFtp = 200) {
 
   if (Array.isArray(rawSegments) && rawSegments.length > 0) {
     for (const seg of rawSegments) {
+      if (!seg || typeof seg !== 'object') {
+        throw new Error('Passet innehåller ett tomt eller trasigt block.');
+      }
       if (seg.repeat && (seg.on_duration_sec || seg.on_duration_min)) {
         const repeat = assertValidRepeat(seg.repeat);
         const onSec = seg.on_duration_sec
@@ -531,126 +692,130 @@ export function normalizeRoburPlannedWorkout(planItem, fallbackFtp = 200) {
       }
     }
   } else {
-    const totalMin = Number(
-      planItem.duration_minutes || planItem.duration_min || planItem.duration || 60
+    const totalMin = parseDurationMinutes(
+      planItem.duration_minutes ?? planItem.duration_min ?? planItem.duration,
+      60
     );
     const totalSec = Math.max(600, Math.round(totalMin * 60));
+    const maxTotalSec = Math.round(totalSec * 1.2);
     const combinedText = `${title} ${description}`;
 
-    // #9: Match NxM min or NxM' without greedy rest capture
-    const intervalRe = /(\d+)\s*[x×]\s*(\d+)\s*(?:min(?:uter)?\b|m\b|['’′])/i;
-    const pctRe = /(\d{2,3})(?:\s*[-–]\s*(\d{2,3}))?\s*%/;
+    // #48: Require non-decimal prefix, support decimal comma & range, and disallow bare 'm' (meters)
+    const intervalRe =
+      /(?<![\d.,])(\d+)\s*[x×]\s*(\d+(?:[.,]\d+)?)(?:\s*[-–]\s*(\d+(?:[.,]\d+)?))?\s*(?:min(?:uter)?\b|['’′])/i;
     const restRe =
-      /(?:(\d+)\s*(?:min(?:uter)?\b|['’′])\s*(?:vila|återhämtning|lugn(?:t)?|rest|recovery|easy))|(?:(?:vila|återhämtning|rest|recovery)\D{0,10}(\d+)\s*(?:min(?:uter)?\b|['’′]))|(?:\bmed\s+(\d+)\s*(?:min(?:uter)?\b|['’′]))/i;
+      /(?:(\d+(?:[.,]\d+)?)\s*(?:min(?:uter)?\b|['’′])\s*(?:vila|återhämtning|lugn(?:t)?|rest|recovery|easy))|(?:(?:vila|återhämtning|rest|recovery)\D{0,10}(\d+(?:[.,]\d+)?)\s*(?:min(?:uter)?\b|['’′]))|(?:\bmed\s+(\d+(?:[.,]\d+)?)\s*(?:min(?:uter)?\b|['’′]))/i;
 
-    const intervalMatch = intervalRe.exec(description) || intervalRe.exec(combinedText);
+    let matchSource = description;
+    let intervalMatch = intervalRe.exec(description);
+    if (!intervalMatch) {
+      matchSource = combinedText;
+      intervalMatch = intervalRe.exec(combinedText);
+    }
 
     if (intervalMatch) {
       const repeat = assertValidRepeat(intervalMatch[1]);
-      const onSec = Number(intervalMatch[2]) * 60;
+      const onMinLo = Number(intervalMatch[2].replace(',', '.'));
+      const onMinHi = intervalMatch[3]
+        ? Number(intervalMatch[3].replace(',', '.'))
+        : onMinLo;
+      const onSec = Math.max(10, Math.round(((onMinLo + onMinHi) / 2) * 60));
 
-      const pctMatch = pctRe.exec(description) || pctRe.exec(combinedText);
-      let pct;
-      if (pctMatch) {
-        const pLo = Number(pctMatch[1]);
-        const pHi = pctMatch[2] ? Number(pctMatch[2]) : pLo;
-        pct = clampPct((pLo + pHi) / 200, 0.9);
+      // #48: Reject impossible intervals whose work time alone exceeds planned duration
+      if (repeat * onSec > totalSec) {
+        rawBlocks.push(
+          ...buildSafeSteadyBlocks(
+            totalSec,
+            combinedText,
+            warnings,
+            'Intervalltiden i texten överskred passets planerade tid – skapades som säker Zon 2-distans.'
+          )
+        );
       } else {
-        pct = inferPctFromTextOrZone(combinedText);
-      }
+        const pct = extractIntervalWorkPct(
+          matchSource,
+          intervalMatch.index,
+          intervalMatch[0].length,
+          combinedText
+        );
 
-      const defaultOffSec = Math.max(60, Math.round(onSec * 0.5));
-      const restMatch = restRe.exec(description) || restRe.exec(combinedText);
-      const parsedRestMin = restMatch
-        ? Number(restMatch[1] || restMatch[2] || restMatch[3])
-        : null;
-      let offSec = parsedRestMin ? parsedRestMin * 60 : defaultOffSec;
+        const defaultOffSec = Math.max(30, Math.min(300, Math.round(onSec * 0.5)));
+        const restMatch = restRe.exec(matchSource.slice(intervalMatch.index)) || restRe.exec(combinedText);
+        const rawRestStr = restMatch ? restMatch[1] || restMatch[2] || restMatch[3] : null;
+        const parsedRestMin = rawRestStr ? Number(rawRestStr.replace(',', '.')) : null;
+        let offSec = parsedRestMin ? Math.round(parsedRestMin * 60) : defaultOffSec;
 
-      // Sanity check (#9): never allow rest > 2x work or total set exceeding 120% of planned duration
-      if (
-        offSec > 2 * onSec ||
-        repeat * onSec + (repeat - 1) * offSec > totalSec * 1.2
-      ) {
-        offSec = defaultOffSec;
-      }
+        if (
+          offSec > 2 * onSec ||
+          repeat * onSec + (repeat - 1) * offSec + 240 > maxTotalSec
+        ) {
+          offSec = defaultOffSec;
+        }
+        if (repeat * onSec + (repeat - 1) * offSec + 240 > maxTotalSec && repeat > 1) {
+          offSec = Math.max(
+            15,
+            Math.floor((maxTotalSec - 240 - repeat * onSec) / (repeat - 1))
+          );
+        }
 
-      const setTotalSec = repeat * onSec + (repeat - 1) * offSec;
-      const remainingSec = Math.max(240, totalSec - setTotalSec);
-      const warmSec = Math.round(remainingSec * 0.6);
-      const coolSec = Math.max(120, totalSec - setTotalSec - warmSec);
+        const setTotalSec = repeat * onSec + (repeat - 1) * offSec;
+        if (setTotalSec + 120 > maxTotalSec) {
+          rawBlocks.push(
+            ...buildSafeSteadyBlocks(
+              totalSec,
+              combinedText,
+              warnings,
+              'Intervallsetet rymdes inte inom passets planerade längd – skapades som säker Zon 2-distans.'
+            )
+          );
+        } else {
+          const budgetForWarmCool = Math.min(
+            maxTotalSec - setTotalSec,
+            Math.max(240, totalSec - setTotalSec)
+          );
+          const warmSec = Math.max(60, Math.round(budgetForWarmCool * 0.6));
+          const coolSec = Math.max(60, budgetForWarmCool - warmSec);
 
-      rawBlocks.push({
-        type: 'warmup',
-        label: 'Uppvärmning',
-        durationSec: warmSec,
-        powerStartPct: 0.48,
-        powerEndPct: 0.74,
-        isRamp: true,
-      });
-      for (let r = 1; r <= repeat; r++) {
-        rawBlocks.push({
-          type: 'interval_on',
-          label: `Intervall ${r}/${repeat}`,
-          durationSec: onSec,
-          powerStartPct: pct,
-          powerEndPct: pct,
-          groupTag: `${repeat}x`,
-        });
-        if (r < repeat) {
           rawBlocks.push({
-            type: 'interval_off',
-            label: `Återhämtning ${r}/${repeat - 1}`,
-            durationSec: offSec,
-            powerStartPct: 0.52,
-            powerEndPct: 0.52,
-            groupTag: `${repeat}x`,
+            type: 'warmup',
+            label: 'Uppvärmning',
+            durationSec: warmSec,
+            powerStartPct: 0.48,
+            powerEndPct: 0.74,
+            isRamp: true,
+          });
+          for (let r = 1; r <= repeat; r++) {
+            rawBlocks.push({
+              type: 'interval_on',
+              label: `Intervall ${r}/${repeat}`,
+              durationSec: onSec,
+              powerStartPct: pct,
+              powerEndPct: pct,
+              groupTag: `${repeat}x`,
+            });
+            if (r < repeat) {
+              rawBlocks.push({
+                type: 'interval_off',
+                label: `Återhämtning ${r}/${repeat - 1}`,
+                durationSec: offSec,
+                powerStartPct: 0.52,
+                powerEndPct: 0.52,
+                groupTag: `${repeat}x`,
+              });
+            }
+          }
+          rawBlocks.push({
+            type: 'cooldown',
+            label: 'Nedvarvning',
+            durationSec: coolSec,
+            powerStartPct: 0.65,
+            powerEndPct: 0.45,
+            isRamp: true,
           });
         }
       }
-      rawBlocks.push({
-        type: 'cooldown',
-        label: 'Nedvarvning',
-        durationSec: coolSec,
-        powerStartPct: 0.65,
-        powerEndPct: 0.45,
-        isRamp: true,
-      });
     } else {
-      let targetPct = inferPctFromTextOrZone(combinedText);
-      // #9: Never create a single 40+ min steady block above 75% FTP when intervals couldn't be parsed
-      if (targetPct > 0.75) {
-        targetPct = 0.70;
-        warnings.push(
-          'Intervalldetaljer kunde inte tolkas automatiskt ur texten – skapades som säker Zon 2-distans.'
-        );
-      }
-      const warmSec = Math.min(600, Math.round(totalSec * 0.15));
-      const coolSec = Math.min(480, Math.round(totalSec * 0.12));
-      const mainSec = Math.max(300, totalSec - warmSec - coolSec);
-
-      rawBlocks.push({
-        type: 'warmup',
-        label: 'Uppvärmning',
-        durationSec: warmSec,
-        powerStartPct: 0.48,
-        powerEndPct: Math.min(0.75, targetPct),
-        isRamp: true,
-      });
-      rawBlocks.push({
-        type: 'steady',
-        label: classifyPowerZone(targetPct).svLabel,
-        durationSec: mainSec,
-        powerStartPct: targetPct,
-        powerEndPct: targetPct,
-      });
-      rawBlocks.push({
-        type: 'cooldown',
-        label: 'Nedvarvning',
-        durationSec: coolSec,
-        powerStartPct: Math.min(0.68, targetPct),
-        powerEndPct: 0.45,
-        isRamp: true,
-      });
+      rawBlocks.push(...buildSafeSteadyBlocks(totalSec, combinedText, warnings));
     }
   }
 
@@ -805,25 +970,27 @@ export const BUILT_IN_WORKOUTS = [
     </workout_file>`,
     { id: 'builtin-vo2-5x4', source: 'library' }
   ),
-  parseZwoWorkout(
-    `<workout_file>
-      <name>Five Sprints (Explosiv 30 min)</name>
-      <description>5×20s neuromuskulära spurter @ 160% FTP med god återhämtning mellan dragen.</description>
-      <workout>
-        <Warmup Duration="480" PowerLow="0.48" PowerHigh="0.75" />
-        <IntervalsT Repeat="5" OnDuration="20" OffDuration="180" OnPower="1.60" OffPower="0.55" />
-        <Cooldown Duration="320" PowerLow="0.65" PowerHigh="0.45" />
-      </workout>
-    </workout_file>`,
-    { id: 'builtin-five-sprints', source: 'library' }
-  ),
   finalizeWorkout({
-    id: 'builtin-freeride',
-    title: 'Fri Körning (Manuellt Motstånd)',
-    description: 'Styr motstånd/lutning fritt på din Wahoo KICKR medan puls och effekt spelas in.',
+    id: 'builtin-sprint-bursts',
+    title: 'Anaeroba Sprintspurter 8×20s',
+    description: '8×20 sek explosiva spurter @ 160% FTP med 2 min 40 sek aktiv vila.',
     source: 'library',
     rawBlocks: [
-      { type: 'freeride', label: 'Fri körning', durationSec: 3600, powerStartPct: 0.65, powerEndPct: 0.65, freeRide: true },
+      { type: 'warmup', label: 'Uppvärmning', durationSec: 600, powerStartPct: 0.48, powerEndPct: 0.75, isRamp: true },
+      ...Array.from({ length: 8 }, (_, i) => [
+        { type: 'interval_on', label: `Spurt ${i + 1}/8`, durationSec: 20, powerStartPct: 1.60, powerEndPct: 1.60, groupTag: '8x' },
+        { type: 'interval_off', label: `Lätt rull ${i + 1}/8`, durationSec: 160, powerStartPct: 0.52, powerEndPct: 0.52, groupTag: '8x' },
+      ]).flat(),
+      { type: 'cooldown', label: 'Nedvarvning', durationSec: 420, powerStartPct: 0.62, powerEndPct: 0.44, isRamp: true },
+    ],
+  }),
+  finalizeWorkout({
+    id: 'builtin-free-ride',
+    title: 'Fri Körning (Manuellt Motstånd)',
+    description: 'Styr motståndet/lutningen helt fritt på din Wahoo KICKR i 45 minuter.',
+    source: 'library',
+    rawBlocks: [
+      { type: 'freeride', label: 'Fri körning', durationSec: 2700, powerStartPct: 0.65, powerEndPct: 0.65, freeRide: true },
     ],
   }),
 ];

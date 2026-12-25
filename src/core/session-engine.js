@@ -49,7 +49,7 @@ export function classifyCockpitKeyAction({
   }
 
   if (code === 'Space') {
-    return repeat ? null : 'toggle_pause';
+    return repeat ? 'swallow' : 'toggle_pause';
   }
   if (key === 'ArrowUp') return 'increase';
   if (key === 'ArrowDown') return 'decrease';
@@ -73,6 +73,7 @@ export class WorkoutSessionEngine {
     this.distanceMeters = 0;
     this.samples = [];
     this.startedAtIso = null;
+    this.rideId = `ride-${Date.now()}`;
     this.finalized = false; // Prevents duplicate saves (#11)
     this.rideSource = null; // Locked to 'hardware' or 'simulator' at start (#7)
   }
@@ -94,7 +95,9 @@ export class WorkoutSessionEngine {
 
   start(optsOrSource = null) {
     if (this.status === 'idle') {
-      this.startedAtIso = new Date().toISOString();
+      const now = Date.now();
+      this.startedAtIso = new Date(now).toISOString();
+      this.rideId = `ride-${now}`;
       const src =
         typeof optsOrSource === 'string'
           ? optsOrSource
@@ -230,6 +233,7 @@ export class WorkoutSessionEngine {
 
   toCheckpoint() {
     return {
+      rideId: this.rideId,
       workout: this.workout,
       ftpWatts: this.ftpWatts,
       elapsedSec: this.elapsedSec,
@@ -261,6 +265,11 @@ export class WorkoutSessionEngine {
     this.manualResistancePct = Number(cp.manualResistancePct) ?? 25;
     this.distanceMeters = Number(cp.distanceMeters) || 0;
     this.startedAtIso = cp.startedAtIso || new Date().toISOString();
+    const parsedStart = Date.parse(this.startedAtIso);
+    this.rideId =
+      typeof cp.rideId === 'string' && /^ride-\d+$/.test(cp.rideId)
+        ? cp.rideId
+        : `ride-${Number.isFinite(parsedStart) ? parsedStart : Date.now()}`;
     this.rideSource = cp.rideSource || null;
     this.samples = Array.isArray(cp.samples) ? cp.samples : [];
     this.status = 'paused';
@@ -275,6 +284,7 @@ export class WorkoutSessionEngine {
     const loc = this._locateBlock();
     const effectiveMode = loc.currentBlock?.freeRide ? 'resistance' : this.controlMode;
     return {
+      rideId: this.rideId,
       status: this.status,
       finalized: this.finalized,
       rideSource: this.rideSource,

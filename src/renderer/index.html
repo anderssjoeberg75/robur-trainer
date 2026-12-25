@@ -69,6 +69,7 @@
       <span id="recovery-banner-text">Ett avbrutet pass hittades på datorn.</span>
       <div style="display:flex; gap:0.5rem;">
         <button id="btn-resume-checkpoint" class="btn btn-primary btn-sm" type="button">▶ Återuppta sparat pass</button>
+        <button id="btn-save-checkpoint-now" class="btn btn-secondary btn-sm" type="button">💾 Spara som det är</button>
         <button id="btn-discard-checkpoint" class="btn btn-secondary btn-sm" type="button">Kasta</button>
       </div>
     </div>
@@ -143,6 +144,7 @@
       <div class="cockpit-header-strip">
         <div>
           <span id="ck-zone-badge" class="zone-pill">SWEET SPOT</span>
+          <span id="ck-sim-badge" class="zone-pill hidden" style="color:#f59e0b; border-color:#f59e0b66; margin-left:0.4rem;">🎮 SIMULATOR — ej riktiga värden</span>
           <h2 id="ck-workout-title">Sweet Start 3×15</h2>
           <p id="ck-block-subtitle" class="muted-sm">Piltangenter Upp/Ner justerar intensitet/motstånd • Space pausar.</p>
         </div>
@@ -444,6 +446,7 @@
       <h2 id="md-title">Workout Title</h2>
       <p id="md-desc" class="muted"></p>
       <p id="md-why" class="why-callout hidden"></p>
+      <p id="md-warnings" class="why-callout hidden"></p>
 
       <div class="modal-launch-stack">
         <button id="btn-launch-erg" class="btn btn-primary btn-lg btn-block" type="button">▶ KÖR PASS I ERG-LÄGE (STYR WAHOO KICKR)</button>
