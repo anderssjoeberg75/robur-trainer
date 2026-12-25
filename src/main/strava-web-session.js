@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -6,10 +7,37 @@ export const STRAVA_PARTITION = 'persist:strava';
 const STRAVA_LOGIN_URL = 'https://www.strava.com/login';
 const STRAVA_UPLOAD_SELECT_URL = 'https://www.strava.com/upload/select';
 
+const ALLOWED_OAUTH_IDP_HOSTS = new Set([
+  'accounts.google.com',
+  'appleid.apple.com',
+  'www.facebook.com',
+  'm.facebook.com',
+]);
+
+export function isStravaHostname(hostname) {
+  const h = String(hostname || '').toLowerCase();
+  return h === 'strava.com' || h.endsWith('.strava.com');
+}
+
+export function isAllowedAuthNavigationUrl(urlString, provider = 'strava') {
+  try {
+    const u = new URL(String(urlString || ''));
+    if (u.protocol !== 'https:') return false;
+    const host = u.hostname.toLowerCase();
+    if (ALLOWED_OAUTH_IDP_HOSTS.has(host)) return true;
+    if (provider === 'strava') return isStravaHostname(host);
+    if (provider === 'robur') return host === 'app.roburformaai.app';
+    return false;
+  } catch {
+    return false;
+  }
+}
+
 export function isStravaAuthenticatedUrl(urlString) {
   try {
     const u = new URL(String(urlString || ''));
-    if (!u.hostname.endsWith('strava.com')) return false;
+    if (u.protocol !== 'https:') return false;
+    if (!isStravaHostname(u.hostname)) return false;
     const p = u.pathname.toLowerCase();
     if (
       p === '/' ||
@@ -29,6 +57,19 @@ export function isStravaAuthenticatedUrl(urlString) {
       p.startsWith('/onboarding') ||
       p.startsWith('/clubs') ||
       p.startsWith('/routes')
+    );
+  } catch {
+    return false;
+  }
+}
+
+function isValidStravaActivityUrl(urlString) {
+  try {
+    const u = new URL(String(urlString || ''));
+    return (
+      u.protocol === 'https:' &&
+      isStravaHostname(u.hostname) &&
+      /^\/activities\/\d+/.test(u.pathname)
     );
   } catch {
     return false;
@@ -135,7 +176,7 @@ export class StravaWebSessionService {
   }) {
     const tmpFile = path.join(
       os.tmpdir(),
-      `roburtrainer-${Date.now()}-${Math.random().toString(36).slice(2, 7)}.tcx`
+      `roburtrainer-${Date.now()}-${crypto.randomBytes(6).toString('hex')}.tcx`
     );
     fs.writeFileSync(tmpFile, tcxXml, { encoding: 'utf8', mode: 0o600 });
 
@@ -161,9 +202,11 @@ export class StravaWebSessionService {
         );
       }
 
+      // Capture any pre-existing activity links BEFORE selecting the file (#50)
       const checkReady = await win.webContents.executeJavaScript(`
         (() => ({
-          ready: Boolean(document.querySelector('input[type="file"]'))
+          ready: Boolean(document.querySelector('input[type="file"]')),
+          knownLinks: [...document.querySelectorAll('a[href*="/activities/"]')].map((a) => a.href),
         }))();
       `);
 
@@ -171,7 +214,11 @@ export class StravaWebSessionService {
         throw new Error('Kunde inte hitta uppladdningsfältet på Strava.');
       }
 
-      // Attach Chromium DevTools Protocol briefly to assign the .TCX file to <input type="file">
+      const knownLinks = new Set(
+        Array.isArray(checkReady?.knownLinks) ? checkReady.knownLinks : []
+      );
+      let saveClicked = false;
+
       const dbg = win.webContents.debugger;
       dbg.attach('1.3');
       try {
@@ -195,12 +242,13 @@ export class StravaWebSessionService {
         }
       }
 
-      // Poll until Strava processes the .TCX file, fills title/description, saves, and yields activity URL
+      const knownArrJson = JSON.stringify([...knownLinks]);
+
       for (let attempt = 0; attempt < this.maxPollAttempts; attempt++) {
         await new Promise((r) => setTimeout(r, this.uploadPollMs));
 
         const currentUrl = win.webContents.getURL();
-        if (/\/activities\/\d+/.test(currentUrl)) {
+        if (isValidStravaActivityUrl(currentUrl) && !knownLinks.has(currentUrl)) {
           return {
             pending: false,
             status: 'Uppladdad till Strava',
@@ -210,7 +258,7 @@ export class StravaWebSessionService {
 
         const step = await win.webContents.executeJavaScript(`
           (() => {
-            // Check for explicit upload error banner (including duplicate notice which links to existing activity)
+            const known = new Set(${knownArrJson});
             const dupLink = document.querySelector('.error a[href*="/activities/"], .alert-error a[href*="/activities/"]');
             if (dupLink && /\\/activities\\/\\d+/.test(dupLink.href)) {
               return { duplicate: true, done: true, activityUrl: dupLink.href };
@@ -220,7 +268,6 @@ export class StravaWebSessionService {
               return { error: errEl.textContent.trim() };
             }
 
-            // Fill workout title & description once Strava renders the activity metadata inputs
             const nameInput = document.querySelector('input[name="name"], input[name*="title"], .activity-name input[type="text"]');
             if (nameInput && !nameInput.dataset.roburFilled) {
               nameInput.focus();
@@ -238,17 +285,20 @@ export class StravaWebSessionService {
               descInput.dataset.roburFilled = '1';
             }
 
-            // Click Save & View button once enabled
             const saveBtn = document.querySelector('button.save-activity:not([disabled]), input.save-activity:not([disabled]), form[action*="/activities"] button[type="submit"]:not([disabled]), .btn-accept:not([disabled])');
             if (saveBtn && !saveBtn.dataset.roburClicked) {
               saveBtn.dataset.roburClicked = '1';
+              window.__roburSaveClicked = true;
               saveBtn.click();
               return { saving: true };
             }
 
-            const actLink = document.querySelector('a[href*="/activities/"]');
-            if (actLink && /\\/activities\\/\\d+/.test(actLink.href)) {
-              return { done: true, activityUrl: actLink.href };
+            if (window.__roburSaveClicked) {
+              const actLinks = [...document.querySelectorAll('a[href*="/activities/"]')];
+              const fresh = actLinks.find((a) => /\\/activities\\/\\d+/.test(a.href) && !known.has(a.href));
+              if (fresh) {
+                return { done: true, activityUrl: fresh.href };
+              }
             }
 
             return { waiting: true };
@@ -258,14 +308,36 @@ export class StravaWebSessionService {
         if (step?.error) {
           throw new Error(`Strava rapporterade: ${step.error}`);
         }
-        if (step?.done && step.activityUrl) {
-          return {
-            pending: false,
-            duplicate: Boolean(step.duplicate),
-            status: step.duplicate ? 'Passet fanns redan på Strava' : 'Uppladdad till Strava',
-            activityUrl: step.activityUrl,
-          };
+        if (step?.saving) {
+          saveClicked = true;
         }
+        if (step?.done && step.activityUrl) {
+          if (step.duplicate && isValidStravaActivityUrl(step.activityUrl)) {
+            return {
+              pending: false,
+              duplicate: true,
+              status: 'Passet fanns redan på Strava',
+              activityUrl: step.activityUrl,
+            };
+          }
+          // Reject any pre-existing link seen before Save was clicked (#50)
+          if (
+            isValidStravaActivityUrl(step.activityUrl) &&
+            !knownLinks.has(step.activityUrl) &&
+            (saveClicked || knownLinks.size === 0)
+          ) {
+            return {
+              pending: false,
+              duplicate: false,
+              status: 'Uppladdad till Strava',
+              activityUrl: step.activityUrl,
+            };
+          }
+        }
+      }
+
+      if (!saveClicked) {
+        throw new Error('Passet blev inte sparat på Strava – försök igen.');
       }
 
       return {

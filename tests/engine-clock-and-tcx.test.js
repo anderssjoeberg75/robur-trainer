@@ -149,7 +149,7 @@ describe('Session Engine, Wall-Clock Throttling, TCX Schema & Keyboard (#11, #13
         hasOpenModal: false,
         isCockpitActive: true,
       })
-    ).toBeNull();
+    ).toBe('swallow');
 
     expect(
       classifyCockpitKeyAction({

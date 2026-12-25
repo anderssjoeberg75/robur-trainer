@@ -1,19 +1,37 @@
+import { isValidHrZones } from '../core/workout-parser.js';
+
 const ALLOWED_SETTING_KEYS = new Set([
   'ftpWatts',
   'weightKg',
   'maxHr',
   'restingHr',
   'useSimulator',
+  'customHrZones',
   'apiKey',
-  'clearApiKey',
 ]);
 
 export const DEFAULT_ROBUR_BASE_URL = 'https://app.roburformaai.app/api/v1/external';
 
+export function sameFileUrl(a, b) {
+  try {
+    const norm = (raw) => {
+      const u = new URL(String(raw || ''));
+      if (u.protocol !== 'file:') return null;
+      const decodedPath = decodeURIComponent(u.pathname)
+        .replace(/\\/g, '/')
+        .replace(/\/+$/, '');
+      return `${u.host.toLowerCase()}${decodedPath.toLowerCase()}`;
+    };
+    const left = norm(a);
+    return left !== null && left === norm(b);
+  } catch {
+    return false;
+  }
+}
+
 export function assertTrustedIpcSender(evt, expectedAppUrl) {
   const rawUrl = evt?.senderFrame?.url || '';
-  const cleanUrl = String(rawUrl).split(/[?#]/)[0];
-  if (!cleanUrl || cleanUrl.toLowerCase() !== String(expectedAppUrl).toLowerCase()) {
+  if (!sameFileUrl(rawUrl, expectedAppUrl)) {
     throw new Error('Otillåten IPC-avsändare');
   }
 }
@@ -82,6 +100,9 @@ export function sanitizeSettingsPatch(partial = {}, current = {}) {
   }
   if ('useSimulator' in out) {
     out.useSimulator = Boolean(out.useSimulator);
+  }
+  if ('customHrZones' in out) {
+    out.customHrZones = isValidHrZones(out.customHrZones) ? out.customHrZones : null;
   }
 
   return out;

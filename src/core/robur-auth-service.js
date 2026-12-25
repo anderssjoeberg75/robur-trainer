@@ -3,12 +3,21 @@
  * using email + password (+ TOTP/backup-code 2FA when enabled) — zero manual API keys.
  */
 
+import { detailToText } from './format.js';
+
 const DEFAULT_ORIGIN = 'https://app.roburformaai.app';
 
 function timeoutSignal(ms = 30_000) {
   return typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
     ? AbortSignal.timeout(ms)
     : undefined;
+}
+
+export function sanitizeSessionCookie(raw) {
+  const str = String(raw || '').trim();
+  if (!str || /[\r\n]/.test(str)) return '';
+  if (!/^session_token=[A-Za-z0-9._~-]+$/.test(str)) return '';
+  return str;
 }
 
 function extractSessionCookie(headers) {
@@ -22,8 +31,8 @@ function extractSessionCookie(headers) {
     if (raw) setCookies = [raw];
   }
   for (const item of setCookies) {
-    const match = /\bsession_token=([^;\s,]+)/i.exec(item);
-    if (match) return `session_token=${match[1]}`;
+    const match = /\bsession_token=([A-Za-z0-9._~-]+)/i.exec(item);
+    if (match) return sanitizeSessionCookie(`session_token=${match[1]}`);
   }
   return '';
 }
@@ -84,7 +93,7 @@ export class RoburAuthService {
     fetchFn = globalThis.fetch,
   } = {}) {
     this.origin = String(origin || DEFAULT_ORIGIN).replace(/\/+$/, '');
-    this.sessionCookie = sessionCookie || '';
+    this.sessionCookie = sanitizeSessionCookie(sessionCookie);
     this.fetchFn = fetchFn;
   }
 
@@ -95,8 +104,9 @@ export class RoburAuthService {
       'Accept-Language': 'sv',
       ...extra,
     };
-    if (this.sessionCookie) {
-      h.Cookie = this.sessionCookie;
+    const cleanCookie = sanitizeSessionCookie(this.sessionCookie);
+    if (cleanCookie) {
+      h.Cookie = cleanCookie;
     }
     return h;
   }
@@ -140,17 +150,17 @@ export class RoburAuthService {
     }
 
     if (!res.ok) {
+      const detail = detailToText(data.detail);
       if (
         res.status === 403 &&
-        (data.code === 'AUTH_EMAIL_NOT_VERIFIED' ||
-          data.detail === 'AUTH_EMAIL_NOT_VERIFIED')
+        (data.code === 'AUTH_EMAIL_NOT_VERIFIED' || detail === 'AUTH_EMAIL_NOT_VERIFIED')
       ) {
         throw new Error(
           'Ditt RoburformaAI-konto är inte e-postverifierat ännu. Klicka på länken i verifieringsmejlet först.'
         );
       }
       throw new Error(
-        data.detail || 'Inloggningen misslyckades. Kontrollera e-postadress och lösenord.'
+        detail || 'Inloggningen misslyckades. Kontrollera e-postadress och lösenord.'
       );
     }
 
@@ -182,7 +192,7 @@ export class RoburAuthService {
 
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
-      throw new Error(data.detail || 'Fel tvåfaktorskod. Försök igen.');
+      throw new Error(detailToText(data.detail) || 'Fel tvåfaktorskod. Försök igen.');
     }
 
     const cookie = extractSessionCookie(res.headers);
@@ -197,19 +207,31 @@ export class RoburAuthService {
   }
 
   async checkSession(fallbackFtp = 200, fallbackProfile = {}) {
-    if (!this.sessionCookie) return null;
+    const cleanCookie = sanitizeSessionCookie(this.sessionCookie);
+    if (!cleanCookie) return null;
     const res = await this._fetch(`${this.origin}/api/auth/me`, {
       method: 'GET',
       headers: this._headers(),
     });
-    if (!res.ok) return null;
+    if (res.status === 401 || res.status === 403) {
+      this.sessionCookie = '';
+      return null;
+    }
+    if (!res.ok) {
+      const errData = await res.json().catch(() => ({}));
+      const detail = detailToText(errData?.detail);
+      throw new Error(
+        `Kunde inte nå RoburformaAI (HTTP ${res.status})${detail ? `: ${detail}` : ''}.`
+      );
+    }
     const data = await res.json().catch(() => null);
     if (!data) return null;
     return normalizeUserPayload(data, fallbackFtp, fallbackProfile);
   }
 
   async pingSession() {
-    if (!this.sessionCookie) return false;
+    const cleanCookie = sanitizeSessionCookie(this.sessionCookie);
+    if (!cleanCookie) return 'expired';
     try {
       const res = await this._fetch(
         `${this.origin}/api/auth/ping`,
@@ -221,16 +243,16 @@ export class RoburAuthService {
       );
       if (res.status === 401) {
         this.sessionCookie = '';
-        return false;
+        return 'expired';
       }
-      return res.ok;
+      return res.ok ? 'ok' : 'unknown';
     } catch {
-      return false;
+      return 'unknown';
     }
   }
 
   async logout() {
-    if (this.sessionCookie) {
+    if (sanitizeSessionCookie(this.sessionCookie)) {
       await this._fetch(
         `${this.origin}/api/auth/logout`,
         {

@@ -1,5 +1,5 @@
 import { exportSessionTcx } from './workout-analytics.js';
-import { localDateString } from './format.js';
+import { localDateString, cleanIpcError } from './format.js';
 
 /**
  * Infers a realistic 1-10 RPE automatically from achieved Intensity Factor (IF)
@@ -67,7 +67,7 @@ export async function dispatchCompletedWorkout({
       onRoburState(sent);
       return sent;
     } catch (err) {
-      const failed = { status: 'error', error: err.message || String(err) };
+      const failed = { status: 'error', error: cleanIpcError(err) };
       onRoburState(failed);
       return failed;
     }
@@ -95,7 +95,7 @@ export async function dispatchCompletedWorkout({
       onStravaState(sent);
       return sent;
     } catch (err) {
-      const failed = { status: 'error', error: err.message || String(err) };
+      const failed = { status: 'error', error: cleanIpcError(err) };
       onStravaState(failed);
       return failed;
     }

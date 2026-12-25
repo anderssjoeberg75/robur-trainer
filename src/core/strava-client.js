@@ -1,7 +1,9 @@
 /**
- * Official Strava OAuth2 & v3 Uploads API client for uploading 1 Hz .TCX
- * indoor trainer rides (Watts + Heart Rate + Cadence + Virtual Distance).
+ * Official Strava OAuth2 (with RFC 7636 PKCE S256) & v3 Uploads API client
+ * for uploading 1 Hz .TCX indoor trainer rides.
  */
+
+import crypto from 'node:crypto';
 
 const STRAVA_OAUTH_AUTHORIZE = 'https://www.strava.com/oauth/authorize';
 const STRAVA_OAUTH_TOKEN = 'https://www.strava.com/oauth/token';
@@ -46,6 +48,38 @@ export class StravaClient {
     this.onTokensRefreshed = onTokensRefreshed;
   }
 
+  static generatePkcePair() {
+    const codeVerifier = crypto.randomBytes(32).toString('base64url');
+    const codeChallenge = crypto
+      .createHash('sha256')
+      .update(codeVerifier)
+      .digest('base64url');
+    return {
+      codeVerifier,
+      codeChallenge,
+      codeChallengeMethod: 'S256',
+    };
+  }
+
+  static validateRedirectUri(redirectUri) {
+    let parsed;
+    try {
+      parsed = new URL(String(redirectUri || ''));
+    } catch {
+      throw new Error('Ogiltig redirectUri för OAuth.');
+    }
+    const isHttps = parsed.protocol === 'https:';
+    const isLoopbackHttp =
+      parsed.protocol === 'http:' &&
+      (parsed.hostname === '127.0.0.1' ||
+        parsed.hostname === 'localhost' ||
+        parsed.hostname === '[::1]');
+    if (!isHttps && !isLoopbackHttp) {
+      throw new Error('Osäker redirectUri: måste använda https eller lokal loopback (127.0.0.1).');
+    }
+    return parsed.toString();
+  }
+
   static validateGrantedScopes(scopeInput) {
     const scopes = Array.isArray(scopeInput)
       ? scopeInput.map((s) => String(s).trim())
@@ -75,13 +109,18 @@ export class StravaClient {
     return Boolean(res?.ok);
   }
 
-  static buildAuthorizeUrl({ clientId, redirectUri, state = '' }) {
+  static buildAuthorizeUrl({ clientId, redirectUri, state = '', codeChallenge = '' }) {
+    const safeRedirect = StravaClient.validateRedirectUri(redirectUri);
+    const challenge =
+      String(codeChallenge || '').trim() || StravaClient.generatePkcePair().codeChallenge;
     const params = new URLSearchParams({
       client_id: String(clientId || '').trim(),
       response_type: 'code',
-      redirect_uri: redirectUri,
+      redirect_uri: safeRedirect,
       approval_prompt: 'auto',
       scope: 'activity:write,read',
+      code_challenge: challenge,
+      code_challenge_method: 'S256',
     });
     if (state) params.set('state', state);
     return `${STRAVA_OAUTH_AUTHORIZE}?${params.toString()}`;
@@ -91,6 +130,7 @@ export class StravaClient {
     clientId,
     clientSecret,
     code,
+    codeVerifier = '',
     grantedScope = null,
     fetchFn = globalThis.fetch,
   }) {
@@ -98,15 +138,20 @@ export class StravaClient {
       StravaClient.validateGrantedScopes(grantedScope);
     }
 
+    const payload = {
+      client_id: String(clientId || '').trim(),
+      client_secret: String(clientSecret || '').trim(),
+      code: String(code || '').trim(),
+      grant_type: 'authorization_code',
+    };
+    if (codeVerifier) {
+      payload.code_verifier = String(codeVerifier).trim();
+    }
+
     const res = await fetchFn(STRAVA_OAUTH_TOKEN, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-      body: JSON.stringify({
-        client_id: String(clientId || '').trim(),
-        client_secret: String(clientSecret || '').trim(),
-        code: String(code || '').trim(),
-        grant_type: 'authorization_code',
-      }),
+      body: JSON.stringify(payload),
       signal: timeoutSignal(30_000),
     });
 

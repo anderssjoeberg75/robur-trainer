@@ -118,10 +118,12 @@ describe('RoburAuthService (Direct Email + Password + MFA Login to app.roburform
     ).rejects.toThrow(/verifiera/i);
   });
 
-  it('pings /api/auth/ping with Cookie header to prevent 5-minute idle logout during rides and logs out cleanly', async () => {
+  it('pings /api/auth/ping with Cookie header to prevent idle logout, distinguishes transient errors from 401, and logs out cleanly', async () => {
     const mockFetch = vi
       .fn()
       .mockResolvedValueOnce(mockAuthRes({ ok: true }, { status: 200 }))
+      .mockResolvedValueOnce(mockAuthRes({ error: 'Unavailable' }, { status: 503 }))
+      .mockRejectedValueOnce(new Error('Network offline'))
       .mockResolvedValueOnce(mockAuthRes({ ok: true }, { status: 200 }));
 
     const auth = new RoburAuthService({
@@ -129,10 +131,14 @@ describe('RoburAuthService (Direct Email + Password + MFA Login to app.roburform
       sessionCookie: 'session_token=sess_live',
     });
 
-    const alive = await auth.pingSession();
-    expect(alive).toBe(true);
+    expect(await auth.pingSession()).toBe('ok');
     expect(mockFetch.mock.calls[0][0]).toBe('https://app.roburformaai.app/api/auth/ping');
     expect(mockFetch.mock.calls[0][1].headers.Cookie).toBe('session_token=sess_live');
+
+    // Transient 503 and network glitch must return 'unknown' and preserve cookie (#39)
+    expect(await auth.pingSession()).toBe('unknown');
+    expect(await auth.pingSession()).toBe('unknown');
+    expect(auth.sessionCookie).toBe('session_token=sess_live');
 
     await auth.logout();
     expect(auth.sessionCookie).toBe('');
@@ -152,19 +158,16 @@ describe('RoburAuthService (Direct Email + Password + MFA Login to app.roburform
     store.saveRoburSession({
       email: 'anders@example.se',
       sessionCookie: 'session_token=secret_cookie_val',
-      autoProvisionedKey: 'hck_auto_123',
       autoUpload: true,
     });
 
     const loaded = store.loadRoburSession();
     expect(loaded.email).toBe('anders@example.se');
     expect(loaded.sessionCookie).toBe('session_token=secret_cookie_val');
-    expect(loaded.autoProvisionedKey).toBe('hck_auto_123');
     expect(loaded.autoUpload).toBe(true);
 
     const raw = fs.readFileSync(path.join(tmpDir, 'robur-session.json'), 'utf8');
     expect(raw).not.toContain('secret_cookie_val');
-    expect(raw).not.toContain('hck_auto_123');
 
     store.clearRoburSession();
     expect(store.loadRoburSession().email).toBe('');

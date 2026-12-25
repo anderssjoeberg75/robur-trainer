@@ -34,3 +34,26 @@ export function localDateString(input = new Date()) {
   const pad = (n) => String(n).padStart(2, '0');
   return `${valid.getFullYear()}-${pad(valid.getMonth() + 1)}-${pad(valid.getDate())}`;
 }
+
+export function cleanIpcError(err, fallback = 'Något gick fel.') {
+  const msg = String(err?.message || err || '');
+  const stripped = msg
+    .replace(/^Error invoking remote method '[^']+':\s*(?:\w*Error:\s*)?/, '')
+    .trim();
+  return stripped || fallback;
+}
+
+export function detailToText(detail) {
+  if (!detail) return '';
+  if (typeof detail === 'string') return detail;
+  if (Array.isArray(detail)) {
+    return detail
+      .map((d) => (typeof d === 'string' ? d : d?.msg || d?.message || ''))
+      .filter(Boolean)
+      .join(', ');
+  }
+  if (typeof detail === 'object') {
+    return String(detail.message || detail.msg || detail.error || '');
+  }
+  return String(detail);
+}

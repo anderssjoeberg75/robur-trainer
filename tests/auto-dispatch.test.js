@@ -36,7 +36,7 @@ const dummyCompleted = {
   ],
 };
 
-describe('dispatchCompletedWorkout (Automatic Zero-Prompt Upload on Ride Finish)', () => {
+describe('dispatchCompletedWorkout', () => {
   it('skips cloud uploads cleanly when running purely standalone (neither connected)', async () => {
     const uploadRobur = vi.fn();
     const uploadStrava = vi.fn();

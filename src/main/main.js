@@ -14,6 +14,7 @@ import {
 } from 'electron';
 import { AppStorage } from './storage.js';
 import {
+  sameFileUrl,
   assertTrustedIpcSender,
   sanitizeSettingsPatch,
   safeBaseUrl,
@@ -21,11 +22,18 @@ import {
   assertMaxFileBytes,
 } from './ipc-security.js';
 import { configureWindowsDesktopIdentity } from './windows-desktop.js';
-import { RoburFormaClient } from '../core/robur-api-client.js';
-import { RoburAuthService } from '../core/robur-auth-service.js';
+import {
+  RoburFormaClient,
+  isCyclingOrEnduranceSession,
+} from '../core/robur-api-client.js';
+import {
+  RoburAuthService,
+  sanitizeSessionCookie,
+} from '../core/robur-auth-service.js';
 import {
   STRAVA_PARTITION,
   StravaWebSessionService,
+  isAllowedAuthNavigationUrl,
 } from './strava-web-session.js';
 import {
   computeLocalHrZones,
@@ -49,7 +57,6 @@ let pendingBleCallback = null;
 let roburAuth = null;
 let stravaSession = null;
 let keepAliveTimer = null;
-let pendingLoginPassword = '';
 let isRideActive = false;
 let isClosingConfirmed = false;
 let powerBlockerId = null;
@@ -67,9 +74,42 @@ function setPowerSaveActive(active) {
   }
 }
 
+function lockDownAuthPartitions() {
+  for (const partition of [STRAVA_PARTITION, ROBUR_PARTITION]) {
+    const ses = session.fromPartition(partition);
+    ses.setPermissionRequestHandler((_wc, _permission, callback) => callback(false));
+    ses.setPermissionCheckHandler(() => false);
+  }
+}
+
+function attachAuthWindowGuards(win, provider, baseTitle) {
+  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  const guardNav = (event, targetUrl) => {
+    if (!isAllowedAuthNavigationUrl(targetUrl, provider)) {
+      event.preventDefault();
+    }
+  };
+  win.webContents.on('will-navigate', guardNav);
+  win.webContents.on('will-redirect', guardNav);
+  win.webContents.on('did-navigate', (_evt, navUrl) => {
+    if (win.isDestroyed()) return;
+    try {
+      const host = new URL(navUrl).hostname;
+      if (host) win.setTitle(`${baseTitle} (${host})`);
+    } catch {
+      // ignore
+    }
+  });
+}
+
+function notifyRendererRoburExpired() {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('robur:session-expired');
+  }
+}
+
 function createMainWindow() {
   if (app.isPackaged) {
-    // Prevent accidental Ctrl+R / F5 reloads during active workouts (#12)
     Menu.setApplicationMenu(null);
   }
 
@@ -92,11 +132,10 @@ function createMainWindow() {
     },
   });
 
-  // Block untrusted navigations, popups, and web permission prompts (#2)
+  // Block untrusted navigations, popups, and web permission prompts (#2, #52)
   mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   mainWindow.webContents.on('will-navigate', (event, targetUrl) => {
-    const cleanTarget = String(targetUrl || '').split(/[?#]/)[0];
-    if (cleanTarget.toLowerCase() !== APP_URL.toLowerCase()) {
+    if (!sameFileUrl(targetUrl, APP_URL)) {
       event.preventDefault();
     }
   });
@@ -105,6 +144,7 @@ function createMainWindow() {
       callback(false);
     }
   );
+  mainWindow.webContents.session.setPermissionCheckHandler(() => false);
 
   mainWindow.webContents.on(
     'select-bluetooth-device',
@@ -121,7 +161,6 @@ function createMainWindow() {
     }
   );
 
-  // Explicit user confirmation for Bluetooth pairing requests (#2)
   mainWindow.webContents.session.setBluetoothPairingHandler(async (details, callback) => {
     if (!mainWindow || mainWindow.isDestroyed()) {
       callback({ confirmed: false });
@@ -143,7 +182,6 @@ function createMainWindow() {
     callback({ confirmed: false });
   });
 
-  // Protect active workout against accidental window close (#12)
   mainWindow.on('close', (event) => {
     if (
       isRideActive &&
@@ -168,7 +206,8 @@ function createMainWindow() {
     setPowerSaveActive(false);
   });
 
-  mainWindow.loadFile(HTML_PATH);
+  // Load via APP_URL so path encoding (~, %, [, ]) matches IPC sender checks 1:1 (#52)
+  mainWindow.loadURL(APP_URL);
 
   if (process.argv.includes('--smoke-test')) {
     const rendererErrors = [];
@@ -188,7 +227,6 @@ function createMainWindow() {
         'document.querySelectorAll(".workout-card").length'
       );
       if (rendererErrors.length > 0 || cardCount < 10) {
-        console.error('Smoke test failed:', { rendererErrors, cardCount });
         app.exit(1);
         return;
       }
@@ -197,14 +235,15 @@ function createMainWindow() {
   }
 }
 
-/* ---------- RoburformaAI Session Keep-Alive & Invisible Bridge ---------- */
+/* ---------- RoburformaAI Session Keep-Alive (#39) ---------- */
 function startRoburKeepAlive() {
   stopRoburKeepAlive();
   keepAliveTimer = setInterval(async () => {
     if (roburAuth?.sessionCookie) {
-      const ok = await roburAuth.pingSession();
-      if (!ok) {
+      const state = await roburAuth.pingSession();
+      if (state === 'expired') {
         storage.saveRoburSession({ sessionCookie: '' });
+        notifyRendererRoburExpired();
       }
     }
   }, 45000);
@@ -218,8 +257,9 @@ function stopRoburKeepAlive() {
 }
 
 async function syncCookieIntoPartition(cookieStr) {
-  if (!cookieStr) return;
-  const match = /session_token=([^;\s]+)/i.exec(cookieStr);
+  const clean = sanitizeSessionCookie(cookieStr);
+  if (!clean) return;
+  const match = /^session_token=([A-Za-z0-9._~-]+)$/.exec(clean);
   if (!match) return;
   const partSession = session.fromPartition(ROBUR_PARTITION);
   await partSession.cookies.set({
@@ -233,7 +273,7 @@ async function syncCookieIntoPartition(cookieStr) {
   });
 }
 
-async function syncOrProvisionViaAuthenticatedDom(passwordForConfirm = '') {
+async function readSummaryViaAuthenticatedDom() {
   const rs = storage.loadRoburSession();
   if (!rs.sessionCookie) return null;
 
@@ -250,37 +290,18 @@ async function syncOrProvisionViaAuthenticatedDom(passwordForConfirm = '') {
       sandbox: true,
     },
   });
-  bgWin.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  attachAuthWindowGuards(bgWin, 'robur', 'RoburformaAI Synk');
 
   try {
     await bgWin.loadURL(ROBUR_ORIGIN);
     await new Promise((r) => setTimeout(r, 1400));
 
-    const extracted = await bgWin.webContents.executeJavaScript(`
-      (async () => {
-        const user = window.currentUser || null;
-        const summary = window.cachedSummary || null;
-        let createdKey = '';
-
-        try {
-          if (${JSON.stringify(Boolean(!rs.autoProvisionedKey && passwordForConfirm))}) {
-            const nameInp = document.querySelector('#api-key-name, [name="api_key_name"], input[placeholder*="Home Assistant"], input[placeholder*="Python"]');
-            const writeChk = document.querySelector('#api-key-write, input[type="checkbox"][id*="api"][id*="write"]');
-            if (nameInp) {
-              nameInp.value = 'RoburTrainer Windows';
-              if (writeChk) writeChk.checked = true;
-            }
-          }
-        } catch (_) {}
-
-        return { user, summary, createdKey };
-      })();
+    return await bgWin.webContents.executeJavaScript(`
+      (() => ({
+        user: window.currentUser || null,
+        summary: window.cachedSummary || null,
+      }))();
     `);
-
-    if (extracted?.createdKey && extracted.createdKey.startsWith('hck_')) {
-      storage.saveRoburSession({ autoProvisionedKey: extracted.createdKey });
-    }
-    return extracted;
   } catch {
     return null;
   } finally {
@@ -291,7 +312,7 @@ async function syncOrProvisionViaAuthenticatedDom(passwordForConfirm = '') {
 function getPublicRoburAuthStatus() {
   const rs = storage.loadRoburSession();
   const s = storage.loadSettings();
-  const loggedIn = Boolean(rs.sessionCookie || rs.autoProvisionedKey || s.apiKey);
+  const loggedIn = Boolean(rs.sessionCookie || s.apiKey);
   return {
     loggedIn,
     email: rs.email || (s.apiKey ? 'Anslutet konto' : ''),
@@ -303,7 +324,7 @@ function buildRoburClient() {
   const rs = storage.loadRoburSession();
   const s = storage.loadSettings();
   return new RoburFormaClient({
-    apiKey: rs.autoProvisionedKey || s.apiKey || '',
+    apiKey: s.apiKey || '',
     sessionCookie: rs.sessionCookie || '',
     baseUrl: safeBaseUrl(s.baseUrl),
   });
@@ -311,13 +332,14 @@ function buildRoburClient() {
 
 function openInteractiveRoburLoginWindow() {
   return new Promise((resolve, reject) => {
+    const baseTitle = 'Logga in på RoburformaAI';
     const loginWin = new BrowserWindow({
       width: 520,
       height: 720,
       parent: mainWindow || undefined,
       modal: true,
       backgroundColor: '#0b101b',
-      title: 'Logga in på RoburformaAI',
+      title: baseTitle,
       autoHideMenuBar: true,
       webPreferences: {
         partition: ROBUR_PARTITION,
@@ -326,7 +348,7 @@ function openInteractiveRoburLoginWindow() {
         sandbox: true,
       },
     });
-    loginWin.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+    attachAuthWindowGuards(loginWin, 'robur', baseTitle);
 
     let finished = false;
     const pollTimer = setInterval(async () => {
@@ -341,7 +363,8 @@ function openInteractiveRoburLoginWindow() {
           name: 'session_token',
         });
         if (cookies && cookies.length > 0 && cookies[0].value) {
-          const cookieStr = `session_token=${cookies[0].value}`;
+          const cookieStr = sanitizeSessionCookie(`session_token=${cookies[0].value}`);
+          if (!cookieStr) return;
           roburAuth.sessionCookie = cookieStr;
           const currentSettings = storage.loadSettings();
           const me = await roburAuth.checkSession(currentSettings.ftpWatts, currentSettings);
@@ -352,7 +375,11 @@ function openInteractiveRoburLoginWindow() {
               email: me.email,
               sessionCookie: cookieStr,
             });
-            storage.saveSettings(sanitizeSettingsPatch(me.athlete, currentSettings));
+            // Clear any legacy v1 API key so accounts never mix (#43)
+            storage.saveSettings({
+              ...sanitizeSettingsPatch(me.athlete, currentSettings),
+              apiKey: '',
+            });
             startRoburKeepAlive();
             if (!loginWin.isDestroyed()) loginWin.close();
             resolve({
@@ -378,7 +405,7 @@ function openInteractiveRoburLoginWindow() {
   });
 }
 
-/* ---------- Strava Direct Web Login & Session Window Factory ---------- */
+/* ---------- Strava Direct Web Login & Session Window Factory (#42) ---------- */
 function createStravaBrowserWindow({ show = true, width = 520, height = 740, title = 'Strava' } = {}) {
   const win = new BrowserWindow({
     width,
@@ -396,7 +423,7 @@ function createStravaBrowserWindow({ show = true, width = 520, height = 740, tit
       sandbox: true,
     },
   });
-  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  attachAuthWindowGuards(win, 'strava', title);
   return win;
 }
 
@@ -432,6 +459,7 @@ function registerIpcHandlers() {
       ...s,
       baseUrl: safeBaseUrl(s.baseUrl),
       apiKey: undefined,
+      storageWarnings: storage.consumeWarnings(),
       ...getPublicRoburAuthStatus(),
     };
   });
@@ -440,7 +468,6 @@ function registerIpcHandlers() {
     const current = storage.loadSettings();
     const cleanPatch = sanitizeSettingsPatch(partial, current);
     delete cleanPatch.apiKey;
-    delete cleanPatch.clearApiKey;
     const saved = storage.saveSettings(cleanPatch);
     return {
       ...saved,
@@ -450,7 +477,7 @@ function registerIpcHandlers() {
     };
   });
 
-  /* ---------- Active Ride Guard, Sleep Blocker & Checkpoints (#12, #28) ---------- */
+  /* ---------- Active Ride Guard, Sleep Blocker & Checkpoints (#12, #28, #46) ---------- */
   handleTrusted('ride:set-active', (_evt, active) => {
     isRideActive = Boolean(active);
     if (!isRideActive) isClosingConfirmed = false;
@@ -465,10 +492,12 @@ function registerIpcHandlers() {
     return { ok: true };
   });
 
-  handleTrusted('ride:load-checkpoint', () => storage.loadActiveRideCheckpoint());
+  handleTrusted('ride:load-checkpoint', (_evt, rideId = null) =>
+    storage.loadActiveRideCheckpoint(rideId)
+  );
 
-  handleTrusted('ride:clear-checkpoint', () => {
-    storage.clearActiveRideCheckpoint();
+  handleTrusted('ride:clear-checkpoint', (_evt, rideId = null) => {
+    storage.clearActiveRideCheckpoint(rideId);
     return { ok: true };
   });
 
@@ -485,18 +514,19 @@ function registerIpcHandlers() {
     });
 
     if (res.status === 'mfa_required') {
-      pendingLoginPassword = password;
       return res;
     }
 
-    pendingLoginPassword = '';
     storage.saveRoburSession({
       email: res.email,
       sessionCookie: res.sessionCookie,
     });
-    storage.saveSettings(sanitizeSettingsPatch(res.athlete, s));
+    // Clear any legacy v1 API key so two accounts never mix (#43)
+    storage.saveSettings({
+      ...sanitizeSettingsPatch(res.athlete, s),
+      apiKey: '',
+    });
     startRoburKeepAlive();
-    syncOrProvisionViaAuthenticatedDom(password).catch(() => {});
 
     return {
       status: 'authenticated',
@@ -514,16 +544,15 @@ function registerIpcHandlers() {
       fallbackProfile: s,
     });
 
-    const pw = pendingLoginPassword;
-    pendingLoginPassword = '';
-
     storage.saveRoburSession({
       email: res.email,
       sessionCookie: res.sessionCookie,
     });
-    storage.saveSettings(sanitizeSettingsPatch(res.athlete, s));
+    storage.saveSettings({
+      ...sanitizeSettingsPatch(res.athlete, s),
+      apiKey: '',
+    });
     startRoburKeepAlive();
-    syncOrProvisionViaAuthenticatedDom(pw).catch(() => {});
 
     return {
       status: 'authenticated',
@@ -543,7 +572,8 @@ function registerIpcHandlers() {
     stopRoburKeepAlive();
     await roburAuth.logout();
     storage.clearRoburSession();
-    storage.saveSettings({ clearApiKey: true });
+    // Explicitly pass apiKey: '' and customHrZones: null (#43, #47)
+    storage.saveSettings({ apiKey: '', customHrZones: null });
     try {
       await session.fromPartition(ROBUR_PARTITION).clearStorageData();
     } catch {
@@ -556,7 +586,7 @@ function registerIpcHandlers() {
     const s = storage.loadSettings();
     const rs = storage.loadRoburSession();
 
-    // 1. Try External REST API first (if autoProvisionedKey or sessionCookie accepted)
+    // 1. Try External REST API first
     try {
       const client = buildRoburClient();
       const bundle = await client.syncAthleteAndWorkouts({
@@ -571,41 +601,60 @@ function registerIpcHandlers() {
             weightKg: bundle.athlete.weightKg,
             maxHr: bundle.athlete.maxHr,
             restingHr: bundle.athlete.restingHr,
+            customHrZones: bundle.hasRemoteHrZones ? bundle.hrZones : null,
           },
           s
         )
       );
       return bundle;
     } catch (primaryErr) {
-      // Only fall back to DOM session extraction when no external API key was used or auth differs
       if (!rs.sessionCookie) throw primaryErr;
       roburAuth.sessionCookie = rs.sessionCookie;
       const me = await roburAuth.checkSession(s.ftpWatts, s);
       if (!me) {
         storage.saveRoburSession({ sessionCookie: '' });
+        notifyRendererRoburExpired();
         throw new Error('Din session har gått ut — logga in igen på RoburformaAI.');
       }
 
-      const domData = await syncOrProvisionViaAuthenticatedDom();
-      const sum = domData?.summary || {};
+      const domData = await readSummaryViaAuthenticatedDom();
+      if (!domData?.summary) {
+        // Do not wipe UI list with fake empty result if DOM summary wasn't readable (#49)
+        throw primaryErr;
+      }
+
+      const sum = domData.summary;
       const rawPlan =
         sum?.training_plan?.sessions ||
         sum?.planned_sessions ||
         sum?.plan ||
         [];
-      const plannedWorkouts = Array.isArray(rawPlan)
-        ? rawPlan
-            .filter((p) => {
-              const kind = String(p?.sport || p?.activity_type || p?.type || '').toLowerCase();
-              return !/run|löp|jogg|swim|sim|strength|styrk|gym|yoga/.test(kind);
-            })
-            .map((p) => normalizeRoburPlannedWorkout(p, me.athlete.ftpWatts))
-        : [];
+
+      const plannedWorkouts = [];
+      const skippedWorkouts = [];
+      if (Array.isArray(rawPlan)) {
+        for (const item of rawPlan) {
+          if (!item || item.status === 'done' || item.status === 'skipped_illness') continue;
+          if (!isCyclingOrEnduranceSession(item)) continue;
+          try {
+            plannedWorkouts.push(normalizeRoburPlannedWorkout(item, me.athlete.ftpWatts));
+          } catch (err) {
+            skippedWorkouts.push({
+              title: item?.title || 'Namnlöst pass',
+              reason: err?.message || 'Kunde inte tolkas',
+            });
+          }
+        }
+      }
 
       storage.saveSettings(sanitizeSettingsPatch(me.athlete, s));
+      const hrZones =
+        s.customHrZones || computeLocalHrZones(me.athlete.maxHr, me.athlete.restingHr);
+
       return {
         athlete: me.athlete,
-        hrZones: computeLocalHrZones(me.athlete.maxHr, me.athlete.restingHr),
+        hrZones,
+        hasRemoteHrZones: Boolean(s.customHrZones),
         readiness: {
           hrv: sum?.latest?.hrv || null,
           restingHr: me.athlete.restingHr,
@@ -613,6 +662,7 @@ function registerIpcHandlers() {
           sleepHours: sum?.latest?.sleep_hours || null,
         },
         plannedWorkouts,
+        skippedWorkouts,
       };
     }
   });
@@ -622,7 +672,7 @@ function registerIpcHandlers() {
     return client.uploadCompletedWorkout(payload);
   });
 
-  /* ---------- Strava Direct Login & Auto-Upload (Zero Client ID / Secret!) ---------- */
+  /* ---------- Strava Direct Login & Auto-Upload ---------- */
   handleTrusted('strava:status', () => stravaSession.getStatus());
 
   handleTrusted('strava:login', async () => stravaSession.openInteractiveLogin());
@@ -642,17 +692,7 @@ function registerIpcHandlers() {
     stravaSession.uploadTcxActivity(payload)
   );
 
-  handleTrusted('strava:quick-file-upload', async (_evt, { defaultFileName, tcxXml } = {}) => {
-    const safeName = path.basename(String(defaultFileName || 'robur-pass.tcx'));
-    const downloadsDir = app.getPath('downloads');
-    const outPath = path.join(downloadsDir, safeName);
-    fs.writeFileSync(outPath, String(tcxXml || ''), 'utf8');
-    shell.showItemInFolder(outPath);
-    await shell.openExternal('https://www.strava.com/upload/select');
-    return { saved: true, filePath: outPath };
-  });
-
-  /* ---------- Standalone Custom Workouts & History ---------- */
+  /* ---------- Standalone Custom Workouts, Unlimited History & Per-Ride Payloads (#41) ---------- */
   handleTrusted('workouts:list-custom', () => storage.loadCustomWorkouts());
   handleTrusted('workouts:save-custom', (_evt, workout) =>
     storage.saveCustomWorkout(workout)
@@ -663,6 +703,13 @@ function registerIpcHandlers() {
 
   handleTrusted('history:list', () => storage.loadRideHistory());
   handleTrusted('history:append', (_evt, entry) => storage.appendRideHistory(entry));
+  handleTrusted('history:save-ride', (_evt, ridePayload) =>
+    storage.saveCompletedRide(ridePayload)
+  );
+  handleTrusted('history:get-ride', (_evt, rideId) => storage.loadCompletedRide(rideId));
+  handleTrusted('history:update-uploads', (_evt, { rideId, uploads } = {}) =>
+    storage.updateRideUploadStatus(rideId, uploads)
+  );
 
   handleTrusted('file:import-zwo', async () => {
     const result = await dialog.showOpenDialog(mainWindow, {
@@ -701,10 +748,22 @@ function registerIpcHandlers() {
 
 if (hasSingleInstanceLock) {
   app.whenReady().then(() => {
-    storage = new AppStorage({
-      baseDir: path.join(app.getPath('userData'), 'robur-trainer-data'),
-      cipher: safeStorage,
-    });
+    lockDownAuthPartitions();
+
+    try {
+      storage = new AppStorage({
+        baseDir: path.join(app.getPath('userData'), 'robur-trainer-data'),
+        cipher: safeStorage,
+      });
+    } catch (err) {
+      dialog.showErrorBox(
+        'Kunde inte läsa dina inställningar just nu',
+        `En fil i programmets datamapp är tillfälligt låst av ett annat program (t.ex. antivirus eller säkerhetskopiering).\n\nStäng eventuella låsande program och försök starta RoburTrainer igen.\n\nTeknisk info: ${err?.message || err}`
+      );
+      app.exit(1);
+      return;
+    }
+
     const savedSession = storage.loadRoburSession();
     roburAuth = new RoburAuthService({
       origin: ROBUR_ORIGIN,
