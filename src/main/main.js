@@ -259,18 +259,22 @@ function stopRoburKeepAlive() {
 async function syncCookieIntoPartition(cookieStr) {
   const clean = sanitizeSessionCookie(cookieStr);
   if (!clean) return;
-  const match = /^session_token=([A-Za-z0-9._~-]+)$/.exec(clean);
-  if (!match) return;
   const partSession = session.fromPartition(ROBUR_PARTITION);
-  await partSession.cookies.set({
-    url: ROBUR_ORIGIN,
-    name: 'session_token',
-    value: match[1],
-    path: '/',
-    httpOnly: true,
-    secure: true,
-    sameSite: 'lax',
-  });
+  for (const pair of clean.split(';').map((p) => p.trim()).filter(Boolean)) {
+    const eqIdx = pair.indexOf('=');
+    if (eqIdx <= 0) continue;
+    const name = pair.slice(0, eqIdx);
+    const value = pair.slice(eqIdx + 1);
+    await partSession.cookies.set({
+      url: ROBUR_ORIGIN,
+      name,
+      value,
+      path: '/',
+      httpOnly: true,
+      secure: true,
+      sameSite: 'lax',
+    });
+  }
 }
 
 async function readSummaryViaAuthenticatedDom() {
@@ -358,12 +362,16 @@ function openInteractiveRoburLoginWindow() {
       }
       try {
         const partSession = session.fromPartition(ROBUR_PARTITION);
-        const cookies = await partSession.cookies.get({
-          url: ROBUR_ORIGIN,
-          name: 'session_token',
-        });
-        if (cookies && cookies.length > 0 && cookies[0].value) {
-          const cookieStr = sanitizeSessionCookie(`session_token=${cookies[0].value}`);
+        const allCookies = await partSession.cookies.get({ url: ROBUR_ORIGIN });
+        const hcSess = allCookies.find((c) => c.name === 'healthchat_session' && c.value);
+        const legacySess = allCookies.find((c) => c.name === 'session_token' && c.value);
+        const devCookie = allCookies.find((c) => c.name === 'hc_device' && c.value);
+        const primary = hcSess || legacySess;
+        if (primary) {
+          const rawCombined = devCookie
+            ? `${primary.name}=${primary.value}; hc_device=${devCookie.value}`
+            : `${primary.name}=${primary.value}`;
+          const cookieStr = sanitizeSessionCookie(rawCombined);
           if (!cookieStr) return;
           roburAuth.sessionCookie = cookieStr;
           const currentSettings = storage.loadSettings();

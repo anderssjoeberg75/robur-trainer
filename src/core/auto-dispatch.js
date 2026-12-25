@@ -44,9 +44,11 @@ export async function dispatchCompletedWorkout({
   const rideStartDate = completedRide.startedAtIso
     ? new Date(completedRide.startedAtIso)
     : new Date();
-  const dateIso = localDateString(
-    Number.isNaN(rideStartDate.getTime()) ? new Date() : rideStartDate
-  );
+  const validStart = Number.isNaN(rideStartDate.getTime()) ? new Date() : rideStartDate;
+  const dateIso = localDateString(validStart);
+  const startTime = `${String(validStart.getHours()).padStart(2, '0')}:${String(
+    validStart.getMinutes()
+  ).padStart(2, '0')}`;
 
   const roburTask = async () => {
     if (!roburConnected || typeof uploadRoburFn !== 'function') {
@@ -62,6 +64,8 @@ export async function dispatchCompletedWorkout({
         rpe: inferRpeFromIntensity(summary.intensityFactor),
         userComment: '',
         date: dateIso,
+        startTime,
+        clientActivityId: completedRide.id || null,
       });
       const sent = { status: 'sent', data };
       onRoburState(sent);
