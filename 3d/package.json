@@ -1,0 +1,21 @@
+{
+  "name": "robur-trainer-3d",
+  "version": "0.1.0",
+  "private": true,
+  "description": "3D-värld för RoburTrainer: utkast, bilder, filmer och beslut",
+  "type": "module",
+  "scripts": {
+    "start": "node server.mjs",
+    "rendera": "node rendera.mjs",
+    "modeller": "node modeller/skapa.mjs"
+  },
+  "dependencies": {
+    "@dgreenheck/ez-tree": "1.1.0",
+    "three": "0.180.0"
+  },
+  "devDependencies": {
+    "ara3d": "0.34.0",
+    "ara3d-data": "1.4.0",
+    "playwright": "1.63.0"
+  }
+}
