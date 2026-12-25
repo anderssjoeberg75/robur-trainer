@@ -49,6 +49,43 @@ Ladda ner det senaste installationsprogrammet direkt från **[GitHub Releases (`
 
 Installationsguiden (NSIS) installerar **RoburTrainer** som ett riktigt Windows-program med genvägar i **Start-menyn** och på **Skrivbordet**, egen appikon i aktivitetsfältet samt riktig **Avinstallerare** i Windows *Installerade appar*.
 
+### Vad datorn behöver
+
+| Krav | Kommentar |
+|---|---|
+| Windows 10 eller 11, 64-bitars | Äldre Windows och 32-bitars Windows fungerar inte |
+| Intel- eller AMD-processor | Datorer med ARM-processor behöver Windows 11, som kör appen genom emulering (inte testat) |
+| Bluetooth Low Energy (Bluetooth 4.0 eller senare) | Behövs för KICKR och pulsband. Simulatorn fungerar utan |
+| Cirka 1 GB ledigt diskutrymme | Installationsfilen är cirka 120 MB |
+| Internet | Bara för nedladdning, inloggning och synk. Pass kan köras utan nät |
+
+Välj att installera **bara för dig själv** i guiden, så behövs inga administratörsrättigheter.
+
+### Om Windows stoppar installationen
+
+Installationsfilen är **inte digitalt signerad ännu**. Därför kan Windows varna eller stoppa den. Ladda bara ner filen från länken ovan.
+
+- **"Windows skyddade datorn" (SmartScreen):** klicka på **Mer information** och sedan **Kör ändå**.
+- **Smart appkontroll (Windows 11):** kan blockera osignerade program helt, utan möjlighet att tillåta ett enskilt program. Vi rekommenderar inte att du stänger av skyddet för appens skull.
+- **Windows i S-läge:** tillåter bara appar från Microsoft Store.
+- **Jobb- eller skoldator:** IT-avdelningen kan behöva godkänna programmet.
+
+Vill du kontrollera att filen är oförändrad kör du kommandot nedan i PowerShell och jämför med `SHA256SUMS.txt` på releasesidan:
+
+```powershell
+Get-FileHash .\RoburTrainer-Setup-1.5.1.exe
+```
+
+### Vad som återstår för att nå så många datorer som möjligt
+
+För den som utvecklar appen:
+
+1. **Signera installationsfilen och programmet** med ett RSA-certifikat från en betrodd utfärdare. Det är det viktigaste steget, eftersom Smart appkontroll annars kan blockera appen. SmartScreen kan ändå varna en tid, tills filen har fått gott rykte.
+2. **Bygg även för ARM64** genom att lägga till `arm64` under `build.win.target` i `package.json`. Ta också bort `--x64` i skriptet `dist:win`. Testa på en riktig ARM-dator.
+3. **Publicera i Microsoft Store** för att nå datorer i S-läge.
+
+Helt *alla* Windows-datorer går inte att nå: Electron, som appen bygger på, kräver minst Windows 10 och 64 bitar.
+
 ---
 
 ## 🚴 Så enkelt kommer du igång
