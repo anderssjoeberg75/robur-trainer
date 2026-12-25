@@ -74,6 +74,14 @@
       </div>
     </div>
 
+    <div id="update-banner" class="toast-bar hidden" role="status" style="display:flex; align-items:center; justify-content:space-between; gap:0.75rem;">
+      <span id="update-banner-text"></span>
+      <div style="display:flex; gap:0.5rem;">
+        <button id="btn-open-update" class="btn btn-primary btn-sm" type="button">Hämta</button>
+        <button id="btn-dismiss-update" class="btn btn-secondary btn-sm" type="button">Senare</button>
+      </div>
+    </div>
+
     <!-- VIEW 1: WORKOUT LIBRARY -->
     <section id="view-library" class="view-pane active">
       <div class="planning-banner">
@@ -271,7 +279,7 @@
       <div id="post-workout-container" class="analysis-layout hidden">
         <div class="analysis-hero">
           <div>
-            <span class="zone-pill">PASS KLART • SPARAT PÅ DATORN</span>
+            <span id="an-saved-badge" class="zone-pill">PASS KLART • SPARAT PÅ DATORN</span>
             <h2 id="an-title">Passanalys</h2>
             <p id="an-coaching-headline" class="coaching-headline"></p>
           </div>
@@ -361,7 +369,13 @@
       </div>
 
       <div class="section-block">
-        <h2>Tidigare pass på denna dator</h2>
+        <div class="section-header">
+          <h2>Tidigare pass på denna dator</h2>
+          <div class="section-inline-actions">
+            <button id="btn-backup-history" class="btn btn-secondary btn-sm" type="button">Säkerhetskopiera</button>
+            <button id="btn-restore-history" class="btn btn-secondary btn-sm" type="button">Återställ kopia</button>
+          </div>
+        </div>
         <div id="history-list" class="history-list"></div>
       </div>
     </section>
@@ -391,6 +405,7 @@
           <div id="robur-mfa-step" class="mfa-box hidden">
             <label class="field-label" for="inp-robur-mfa">Tvåfaktorskod (6 siffror från din Authenticator-app)</label>
             <input id="inp-robur-mfa" class="input-control" type="text" inputmode="numeric" maxlength="12" placeholder="123456" autocomplete="one-time-code" />
+            <button id="btn-restart-robur-login" class="btn-link-subtle" type="button">Börja om inloggningen</button>
           </div>
 
           <div id="robur-login-error" class="login-error-box hidden"></div>
@@ -418,7 +433,10 @@
         </div>
 
         <p class="muted-sm">
-          ✓ Genomförda pass skickas <strong>automatiskt direkt efter avslutat pass</strong> till ditt RoburformaAI-konto för AI-analys.
+          <label>
+            <input id="chk-robur-autoupload" type="checkbox" checked />
+            Skicka genomförda pass <strong>automatiskt direkt efter avslutat pass</strong> till RoburformaAI för AI-analys.
+          </label>
         </p>
 
         <div class="section-inline-actions" style="margin-top:1.2rem; justify-content:space-between;">

@@ -5,7 +5,7 @@ import {
   computeLocalHrZones,
 } from './workout-parser.js';
 import { formatRoburActivityPayload } from './workout-analytics.js';
-import { localDateString, detailToText } from './format.js';
+import { localDateString, detailToText, toNetworkError } from './format.js';
 import {
   sanitizeSessionCookie,
   normalizeUserPayload,
@@ -37,8 +37,8 @@ export function isCyclingOrEnduranceSession(item) {
   ).toLowerCase();
   const title = String(item.title || item.name || '').toLowerCase();
 
-  // 1. If sport/type is explicitly cycling/indoor trainer, always keep regardless of title words (#49)
-  if (/cycl|bike|ride|cykel|spin|trainer|zwift|virtual/.test(kind)) {
+  // 1. If sport/type is explicitly cycling, always keep regardless of title words (#49)
+  if (/cycl|bike|cykel|spin|zwift|virtual[_ ]?ride|\bride\b|_ride/.test(kind)) {
     return true;
   }
 
@@ -51,7 +51,10 @@ export function isCyclingOrEnduranceSession(item) {
     return false;
   }
 
-  // 3. Only inspect title when sport/kind is empty or generic
+  // 3. Generic words that also occur in other sports, e.g. VirtualRun (#70)
+  if (/virtual|trainer|ride/.test(kind)) return true;
+
+  // 4. Only inspect title when sport/kind is empty or generic
   if (!kind) {
     if (
       /\b(löpning|löppass|running|simning|simpass|swimming|roddpass|styrkepass|helkropp|gym|hevy|yoga|pilates|stretching)\b/.test(
@@ -64,7 +67,24 @@ export function isCyclingOrEnduranceSession(item) {
     return true;
   }
 
+  // 5. The kind is a training type ('tempo', 'interval'), so the title decides the sport (#70)
+  if (/cykel|cycl|bike|trainer|zwift/.test(title)) return true;
   return /cardio|endurance|kondition|vo2|threshold/.test(`${kind} ${title}`);
+}
+
+/** True when a session is dated today..today+days, or has no date at all (#68). */
+export function isWithinPlanWindow(item, days = 14, now = new Date()) {
+  const date = String(item?.date || item?.scheduled_date || '').slice(0, 10);
+  if (!date) return true;
+  const end = new Date(now);
+  end.setDate(end.getDate() + Math.max(1, Math.min(28, Number(days) || 14)));
+  return date >= localDateString(now) && date <= localDateString(end);
+}
+
+export function sortByScheduledDate(workouts) {
+  return [...workouts].sort((a, b) =>
+    String(a.scheduledDate || '9999').localeCompare(String(b.scheduledDate || '9999'))
+  );
 }
 
 function extractNumber(obj, paths) {
@@ -144,12 +164,7 @@ export class RoburFormaClient {
         signal: timeoutSignal(timeoutMs),
       });
     } catch (err) {
-      if (err?.name === 'TimeoutError' || err?.name === 'AbortError') {
-        throw new Error(
-          'Anslutningen till RoburformaAI tog för lång tid (timeout). Kontrollera din internetanslutning.'
-        );
-      }
-      throw err;
+      throw toNetworkError(err);
     }
 
     if (res.status === 401 || res.status === 403) {
@@ -197,7 +212,7 @@ export class RoburFormaClient {
     };
   }
 
-  async _syncViaSessionCookie({ fallbackFtp = 200, fallbackProfile = {} } = {}) {
+  async _syncViaSessionCookie({ days = 14, fallbackFtp = 200, fallbackProfile = {} } = {}) {
     const fbFtp = Number(fallbackProfile.ftpWatts) || Number(fallbackFtp) || 200;
 
     const [meRes, thresholdsRes, summaryRes, sessionsRes] = await Promise.all([
@@ -262,6 +277,7 @@ export class RoburFormaClient {
     for (const item of rawSessions) {
       if (!item || item.status === 'done' || item.status === 'skipped_illness') continue;
       if (!isCyclingOrEnduranceSession(item)) continue;
+      if (!isWithinPlanWindow(item, days)) continue;
 
       const sessionUuid = item.uuid || item.id || null;
       const isExplicitCycling =
@@ -276,13 +292,17 @@ export class RoburFormaClient {
           ).catch(() => null);
           if (zwoRes && zwoRes.ok) {
             const zwoXml = await zwoRes.text();
-            builtWorkout = parseZwoWorkout(zwoXml, {
-              id: `robur-${sessionUuid}`,
-              source: 'roburformaai',
-            });
-            builtWorkout.title = item.title || builtWorkout.title;
-            builtWorkout.why = item.why || item.rationale || '';
-            builtWorkout.scheduledDate = item.date || item.scheduled_date || null;
+            try {
+              builtWorkout = parseZwoWorkout(zwoXml, {
+                id: `robur-${sessionUuid}`,
+                source: 'roburformaai',
+              });
+              builtWorkout.title = item.title || builtWorkout.title;
+              builtWorkout.why = item.why || item.rationale || '';
+              builtWorkout.scheduledDate = item.date || item.scheduled_date || null;
+            } catch {
+              builtWorkout = null; // Unreadable ZWO: build from the plan's own blocks below (#68)
+            }
           }
         }
         if (!builtWorkout) {
@@ -321,6 +341,7 @@ export class RoburFormaClient {
         ftpWatts,
         weightKg,
         maxHr,
+        maxHrSource: normalizedUser.athlete.maxHrSource,
         restingHr,
         primaryGoal: normalizedUser.athlete.primaryGoal,
       },
@@ -335,7 +356,7 @@ export class RoburFormaClient {
       hasRemoteHrZones,
       readiness,
       readinessWarning: !summaryRes.ok,
-      plannedWorkouts,
+      plannedWorkouts: sortByScheduledDate(plannedWorkouts),
       skippedWorkouts,
     };
   }
@@ -347,7 +368,7 @@ export class RoburFormaClient {
   } = {}) {
     // When logged in directly via email/password session cookie (no API key), use native session endpoints!
     if (!this.apiKey && sanitizeSessionCookie(this.sessionCookie)) {
-      return this._syncViaSessionCookie({ fallbackFtp, fallbackProfile });
+      return this._syncViaSessionCookie({ days, fallbackFtp, fallbackProfile });
     }
 
     const fbFtp = Number(fallbackProfile.ftpWatts) || Number(fallbackFtp) || 200;
@@ -469,6 +490,7 @@ export class RoburFormaClient {
         ftpWatts,
         weightKg,
         maxHr,
+        maxHrSource: remoteMaxHr ? 'remote' : fallbackProfile.maxHrSource || 'user',
         restingHr,
         primaryGoal: goal,
       },
@@ -483,7 +505,7 @@ export class RoburFormaClient {
       hasRemoteHrZones,
       readiness,
       readinessWarning: !summaryRes.ok,
-      plannedWorkouts,
+      plannedWorkouts: sortByScheduledDate(plannedWorkouts),
       skippedWorkouts,
     };
   }
@@ -528,9 +550,11 @@ export class RoburFormaClient {
     }
 
     if (!res.ok) {
-      const errText = await res.text().catch(() => '');
+      // Show a structured reason only, never a raw HTML error page (#81)
+      const errJson = await res.json().catch(() => null);
+      const detail = detailToText(errJson?.detail).slice(0, 200);
       throw new Error(
-        `Kunde inte spara passet till RoburformaAI (HTTP ${res.status}): ${errText}`
+        `Kunde inte spara passet till RoburformaAI (HTTP ${res.status})${detail ? `: ${detail}` : ''}.`
       );
     }
 

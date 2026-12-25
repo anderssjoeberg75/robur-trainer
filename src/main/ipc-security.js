@@ -4,11 +4,14 @@ const ALLOWED_SETTING_KEYS = new Set([
   'ftpWatts',
   'weightKg',
   'maxHr',
+  'maxHrSource',
   'restingHr',
   'useSimulator',
   'customHrZones',
   'apiKey',
 ]);
+
+export const MAX_HR_SOURCES = new Set(['default', 'user', 'remote']);
 
 export const DEFAULT_ROBUR_BASE_URL = 'https://app.roburformaai.app/api/v1/external';
 
@@ -91,6 +94,9 @@ export function sanitizeSettingsPatch(partial = {}, current = {}) {
       : current.maxHr ?? 186;
   if ('maxHr' in out) {
     out.maxHr = effectiveMaxHr;
+  }
+  if ('maxHrSource' in out && !MAX_HR_SOURCES.has(out.maxHrSource)) {
+    delete out.maxHrSource;
   }
   if ('restingHr' in out) {
     const maxAllowedRest = Math.min(110, effectiveMaxHr - 15);

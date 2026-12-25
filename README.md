@@ -79,9 +79,11 @@ git clone https://github.com/anderssjoeberg75/robur-trainer.git
 cd robur-trainer
 npm install
 npm test
+npm run test:ui
 npm run dist:win
 ```
 
-- `npm test` — Kör samtliga **89 enhetstester** (20 testsviter i Vitest).
+- `npm test` — Kör enhetstesterna (Vitest).
+- `npm run test:ui` — Kör gränssnittet i Chrome med låtsad trainer och låtsade konton. Ange en annan webbläsare med `UI_BROWSER_PATH` eller `UI_BROWSER_CHANNEL`.
 - `npm start` — Startar skrivbordsappen i utvecklingsläge.
 - `npm run dist:win` — Bygger Windows-installationsprogrammet i `dist\RoburTrainer-Setup-1.5.1.exe`.

@@ -1,8 +1,9 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { DEFAULT_ROBUR_BASE_URL, safeBaseUrl } from './ipc-security.js';
+import { DEFAULT_ROBUR_BASE_URL, MAX_HR_SOURCES, safeBaseUrl } from './ipc-security.js';
 import { isValidHrZones } from '../core/workout-parser.js';
+import { localDateString } from '../core/format.js';
 
 const TRANSIENT_FS_CODES = new Set(['EBUSY', 'EPERM', 'EACCES']);
 const sleepBuf = new Int32Array(new SharedArrayBuffer(4));
@@ -46,14 +47,45 @@ function renameWithRetry(srcPath, destPath, maxAttempts = 4) {
 
 function writeJsonAtomic(filePath, data) {
   const tmpPath = `${filePath}.tmp-${process.pid}-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`;
-  const fd = fs.openSync(tmpPath, 'w', 0o600);
   try {
-    fs.writeFileSync(fd, JSON.stringify(data, null, 2), 'utf8');
-    fs.fsyncSync(fd);
-  } finally {
-    fs.closeSync(fd);
+    const fd = fs.openSync(tmpPath, 'w', 0o600);
+    try {
+      fs.writeFileSync(fd, JSON.stringify(data, null, 2), 'utf8');
+      fs.fsyncSync(fd);
+    } finally {
+      fs.closeSync(fd);
+    }
+    renameWithRetry(tmpPath, filePath);
+  } catch (err) {
+    removeQuietly(tmpPath); // Never leave half-written copies behind (#75)
+    throw err;
   }
-  renameWithRetry(tmpPath, filePath);
+}
+
+function removeQuietly(filePath) {
+  try {
+    fs.rmSync(filePath, { force: true });
+  } catch {
+    // ignore
+  }
+}
+
+function historyEntryFromRide(ride) {
+  const s = ride.summary || {};
+  const started = new Date(ride.startedAtIso);
+  return {
+    id: ride.id,
+    rideSource: ride.rideSource === 'simulator' ? 'simulator' : 'hardware',
+    title: String(ride.workoutTitle || 'Trainerpass'),
+    date: localDateString(started),
+    durationSec: Number(s.durationSec) || 0,
+    avgPowerWatts: Number(s.avgPowerWatts) || 0,
+    normalizedPowerWatts: Number(s.normalizedPowerWatts) || 0,
+    tss: Number(s.tss) || 0,
+    avgHrBpm: Number(s.avgHrBpm) || null,
+    // Upload status is lost with the history file, so never resend these automatically
+    uploads: { robur: 'unknown', strava: 'unknown' },
+  };
 }
 
 function readJsonSafe(filePath, fallback) {
@@ -117,6 +149,13 @@ export class AppStorage {
     fs.mkdirSync(baseDir, { recursive: true });
     fs.mkdirSync(this.ridesDir, { recursive: true });
     fs.mkdirSync(this.checkpointsDir, { recursive: true });
+
+    // Remove temporary files left by an earlier crash (#75)
+    for (const dir of [baseDir, this.ridesDir, this.checkpointsDir]) {
+      for (const f of fs.readdirSync(dir)) {
+        if (/\.json\.tmp-\d+-\d+-[0-9a-f]+$/.test(f)) removeQuietly(path.join(dir, f));
+      }
+    }
   }
 
   consumeWarnings() {
@@ -205,6 +244,7 @@ export class AppStorage {
       ftpWatts: 200,
       weightKg: 78,
       maxHr: 186,
+      maxHrSource: 'default',
       restingHr: 55,
       customHrZones: null,
       apiKey: '',
@@ -238,6 +278,12 @@ export class AppStorage {
       ftpWatts: Number(raw.ftpWatts) || defaults.ftpWatts,
       weightKg: Number(raw.weightKg) || defaults.weightKg,
       maxHr: Number(raw.maxHr) || defaults.maxHr,
+      // Files from before v1.6 lack a source: anything but the default was set on purpose (#67)
+      maxHrSource: MAX_HR_SOURCES.has(raw.maxHrSource)
+        ? raw.maxHrSource
+        : raw.maxHr && Number(raw.maxHr) !== defaults.maxHr
+          ? 'user'
+          : 'default',
       restingHr: Number(raw.restingHr) || defaults.restingHr,
       customHrZones: isValidHrZones(raw.customHrZones) ? raw.customHrZones : null,
       baseUrl: safeBaseUrl(raw.baseUrl, DEFAULT_ROBUR_BASE_URL),
@@ -256,6 +302,7 @@ export class AppStorage {
       ftpWatts: merged.ftpWatts,
       weightKg: merged.weightKg,
       maxHr: merged.maxHr,
+      maxHrSource: merged.maxHrSource,
       restingHr: merged.restingHr,
       customHrZones: isValidHrZones(merged.customHrZones) ? merged.customHrZones : null,
       baseUrl: safeBaseUrl(merged.baseUrl, DEFAULT_ROBUR_BASE_URL),
@@ -379,7 +426,10 @@ export class AppStorage {
 
   /* ---------- Standalone Custom & Imported ZWO Workouts ---------- */
   loadCustomWorkouts() {
-    const { data: list } = readJsonSafe(this.customWorkoutsPath, []);
+    const { data: list, corrupted } = readJsonSafe(this.customWorkoutsPath, []);
+    if (corrupted) {
+      this.warnings.push('Filen med egna pass (custom-workouts.json) var skadad och säkerhetskopierades.');
+    }
     return Array.isArray(list) ? list : [];
   }
 
@@ -400,9 +450,98 @@ export class AppStorage {
   loadRideHistory() {
     const { data: list, corrupted } = readJsonSafe(this.historyPath, []);
     if (corrupted) {
-      this.warnings.push('Passhistoriken (ride-history.json) var skadad och säkerhetskopierades.');
+      this.warnings.push(
+        'Passhistoriken (ride-history.json) var skadad och säkerhetskopierades. Den byggdes upp igen från dina sparade pass.'
+      );
+      return this.rebuildRideHistory();
     }
     return Array.isArray(list) ? list : [];
+  }
+
+  /** Adds a history row for every saved ride file that the history does not list. */
+  rebuildRideHistory() {
+    const { data } = readJsonSafe(this.historyPath, []);
+    const list = Array.isArray(data) ? data : [];
+    const known = new Set(list.map((item) => item?.id));
+    for (const f of fs.readdirSync(this.ridesDir)) {
+      const id = /^(ride-\d+)\.json$/.exec(f)?.[1];
+      if (!id || known.has(id)) continue;
+      const ride = this.loadCompletedRide(id);
+      if (ride) list.push(historyEntryFromRide({ ...ride, id }));
+    }
+    list.sort((a, b) => Number(b.id?.slice(5) || 0) - Number(a.id?.slice(5) || 0));
+    writeJsonAtomic(this.historyPath, list);
+    return list;
+  }
+
+  deleteRide(rideId) {
+    const cleanId = assertValidRideId(rideId);
+    const updated = this.loadRideHistory().filter((item) => item.id !== cleanId);
+    fs.rmSync(path.join(this.ridesDir, `${cleanId}.json`), { force: true });
+    writeJsonAtomic(this.historyPath, updated);
+    return updated;
+  }
+
+  /** Copies rides, history and custom workouts (never logins) into a new folder. */
+  backupTo(parentDir) {
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+    const target = path.join(parentDir, `RoburTrainer-backup-${stamp}`);
+    fs.mkdirSync(target); // Fails if it exists, so an older backup is never overwritten
+    fs.cpSync(this.ridesDir, path.join(target, 'rides'), {
+      recursive: true,
+      filter: (src) => src === this.ridesDir || /ride-\d+\.json$/.test(src),
+    });
+    for (const p of [this.historyPath, this.customWorkoutsPath]) {
+      if (fs.existsSync(p)) fs.copyFileSync(p, path.join(target, path.basename(p)));
+    }
+    return target;
+  }
+
+  /** Merges a backup folder into the current data. Existing rides and workouts are kept. */
+  restoreFrom(sourceDir) {
+    const readBackup = (p) => {
+      try {
+        return JSON.parse(fs.readFileSync(p, 'utf8'));
+      } catch {
+        return null;
+      }
+    };
+    const srcRides = path.join(sourceDir, 'rides');
+    if (!fs.existsSync(srcRides)) {
+      throw new Error('Mappen är inte en säkerhetskopia från RoburTrainer (undermappen "rides" saknas).');
+    }
+
+    let restored = 0;
+    for (const f of fs.readdirSync(srcRides)) {
+      const id = /^(ride-\d+)\.json$/.exec(f)?.[1];
+      if (!id || fs.existsSync(path.join(this.ridesDir, f))) continue;
+      const ride = readBackup(path.join(srcRides, f));
+      if (!ride || typeof ride !== 'object') continue;
+      this.saveCompletedRide({ ...ride, id });
+      restored += 1;
+    }
+
+    const backupHistory = readBackup(path.join(sourceDir, 'ride-history.json'));
+    if (Array.isArray(backupHistory)) {
+      const list = this.loadRideHistory();
+      const known = new Set(list.map((item) => item.id));
+      const extra = backupHistory.filter(
+        (item) => /^ride-\d+$/.test(String(item?.id || '')) && !known.has(item.id)
+      );
+      writeJsonAtomic(this.historyPath, [...list, ...extra]);
+    }
+    this.rebuildRideHistory();
+
+    const backupWorkouts = readBackup(path.join(sourceDir, 'custom-workouts.json'));
+    if (Array.isArray(backupWorkouts)) {
+      const mine = this.loadCustomWorkouts();
+      const known = new Set(mine.map((w) => w.id));
+      const extra = backupWorkouts.filter(
+        (w) => w?.id && Array.isArray(w.blocks) && w.blocks.length > 0 && !known.has(w.id)
+      );
+      writeJsonAtomic(this.customWorkoutsPath, [...mine, ...extra]);
+    }
+    return { restored };
   }
 
   appendRideHistory(entry) {
@@ -449,7 +588,8 @@ export class AppStorage {
   loadCompletedRide(rideId) {
     const cleanId = assertValidRideId(rideId);
     const targetPath = path.join(this.ridesDir, `${cleanId}.json`);
-    const { data } = readJsonSafe(targetPath, null);
+    const { data, corrupted } = readJsonSafe(targetPath, null);
+    if (corrupted) this.warnings.push(`Passfilen ${cleanId}.json var skadad och säkerhetskopierades.`);
     return data && typeof data === 'object' ? data : null;
   }
 
@@ -483,7 +623,11 @@ export class AppStorage {
     if (fs.existsSync(this.activeRidePath)) {
       try {
         const { data } = readJsonSafe(this.activeRidePath, null);
-        if (data && typeof data === 'object') results.push(data);
+        // Same ID as the restored session will use, so save/discard can clear the file (#76)
+        if (data && typeof data === 'object') {
+          const startMs = Date.parse(data.startedAtIso);
+          results.push({ ...data, rideId: data.rideId || `ride-${Number.isFinite(startMs) ? startMs : 0}` });
+        }
       } catch {
         // ignore
       }
@@ -502,7 +646,13 @@ export class AppStorage {
       );
       return data && typeof data === 'object' ? data : null;
     }
-    return this.listActiveRideCheckpoints()[0] || null;
+    // An empty checkpoint must not hide an older one with recorded data (#76)
+    const hasData = (cp) => Array.isArray(cp.samples) && cp.samples.length > 0;
+    const all = this.listActiveRideCheckpoints();
+    for (const cp of all) {
+      if (!hasData(cp) && cp.rideId) this.clearActiveRideCheckpoint(cp.rideId);
+    }
+    return all.find(hasData) || null;
   }
 
   clearActiveRideCheckpoint(rideId = null) {
@@ -515,6 +665,15 @@ export class AppStorage {
         } catch {
           // ignore
         }
+      }
+      // The file from older versions belongs to this ride, or carries no ID at all (#76)
+      try {
+        const { data: legacy } = readJsonSafe(this.activeRidePath, null);
+        if (legacy && (!legacy.rideId || legacy.rideId === clean)) {
+          fs.unlinkSync(this.activeRidePath);
+        }
+      } catch {
+        // ignore
       }
       return;
     }

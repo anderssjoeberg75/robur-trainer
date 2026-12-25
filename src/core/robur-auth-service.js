@@ -4,10 +4,12 @@
  * Sends required Origin/Referer headers for CSRF validation and handles healthchat_session.
  */
 
-import { detailToText } from './format.js';
+import { detailToText, toNetworkError } from './format.js';
 
 const DEFAULT_ORIGIN = 'https://app.roburformaai.app';
 const ALLOWED_COOKIE_NAMES = new Set(['healthchat_session', 'session_token', 'hc_device']);
+// RFC 6265 cookie-octets: no control characters, whitespace, quotes, commas, semicolons or backslashes
+const COOKIE_VALUE_RE = /^[\x21\x23-\x2b\x2d-\x3a\x3c-\x5b\x5d-\x7e]+$/;
 const PRIMARY_SESSION_NAMES = new Set(['healthchat_session', 'session_token']);
 
 function timeoutSignal(ms = 30_000) {
@@ -34,7 +36,7 @@ export function sanitizeSessionCookie(raw) {
     const name = part.slice(0, eqIdx).trim();
     const val = part.slice(eqIdx + 1).trim();
     if (!ALLOWED_COOKIE_NAMES.has(name)) return '';
-    if (!val || !/^[A-Za-z0-9._~|=-]+$/.test(val)) return '';
+    if (!val || !COOKIE_VALUE_RE.test(val)) return '';
     if (PRIMARY_SESSION_NAMES.has(name)) hasPrimarySession = true;
     validPairs.push(`${name}=${val}`);
   }
@@ -50,27 +52,23 @@ function extractSessionCookie(headers) {
   }
   if (setCookies.length === 0 && typeof headers.get === 'function') {
     const raw = headers.get('set-cookie');
-    if (raw) setCookies = [raw];
+    // Several cookies may be joined by commas; Expires dates also contain commas
+    if (raw) setCookies = raw.split(/,(?=\s*[\w-]+=)/);
   }
 
   let sessionPair = '';
   let devicePair = '';
 
   for (const item of setCookies) {
-    const hcMatch = /\bhealthchat_session=([A-Za-z0-9._~|=-]+)/.exec(item);
-    if (hcMatch) {
-      sessionPair = `healthchat_session=${hcMatch[1]}`;
-    } else if (!sessionPair) {
-      const legacyMatch = /\bsession_token=([A-Za-z0-9._~|=-]+)/.exec(item);
-      if (legacyMatch) {
-        sessionPair = `session_token=${legacyMatch[1]}`;
-      }
-    }
-
-    const devMatch = /\bhc_device=([A-Za-z0-9._~|=-]+)/.exec(item);
-    if (devMatch) {
-      devicePair = `hc_device=${devMatch[1]}`;
-    }
+    const pair = String(item).split(';')[0].trim();
+    const eqIdx = pair.indexOf('=');
+    const name = pair.slice(0, Math.max(0, eqIdx)).trim();
+    const value = pair.slice(eqIdx + 1).trim();
+    // Reject an unexpected value outright; a truncated one gives a broken session (#74)
+    if (!ALLOWED_COOKIE_NAMES.has(name) || !COOKIE_VALUE_RE.test(value)) continue;
+    if (name === 'healthchat_session') sessionPair = `${name}=${value}`;
+    else if (name === 'session_token' && !sessionPair) sessionPair = `${name}=${value}`;
+    else if (name === 'hc_device') devicePair = `${name}=${value}`;
   }
 
   if (!sessionPair) return '';
@@ -102,11 +100,21 @@ export function normalizeUserPayload(data = {}, fallbackFtp = 200, fallbackProfi
     Number(prof.weight_kg || data.weight_kg || 0) ||
     Number(fallbackProfile.weightKg) ||
     78;
+  // Server value, then the athlete's own value; the age formula only replaces the default (#67)
+  const remoteMaxHr = Number(prof.max_hr || data.max_hr || 0) || null;
+  const localMaxHr = Number(fallbackProfile.maxHr) || null;
+  const hasOwnMaxHr = localMaxHr != null && fallbackProfile.maxHrSource !== 'default';
   const maxHr =
-    Number(prof.max_hr || data.max_hr || 0) ||
+    remoteMaxHr ||
+    (hasOwnMaxHr ? localMaxHr : null) ||
     estimateMaxHrFromBirthDate(prof.birth_date) ||
-    Number(fallbackProfile.maxHr) ||
+    localMaxHr ||
     186;
+  const maxHrSource = remoteMaxHr
+    ? 'remote'
+    : hasOwnMaxHr
+      ? fallbackProfile.maxHrSource || 'user'
+      : 'default';
   const restingHr =
     Number(prof.resting_hr || data.resting_hr || 0) ||
     Number(fallbackProfile.restingHr) ||
@@ -120,6 +128,7 @@ export function normalizeUserPayload(data = {}, fallbackFtp = 200, fallbackProfi
       ftpWatts,
       weightKg,
       maxHr,
+      maxHrSource,
       restingHr,
       primaryGoal:
         prof.training_goals || prof.primary_goal || fallbackProfile.primaryGoal || null,
@@ -161,12 +170,14 @@ export class RoburAuthService {
         signal: timeoutSignal(timeoutMs),
       });
     } catch (err) {
-      if (err?.name === 'TimeoutError' || err?.name === 'AbortError') {
-        throw new Error(
-          'Anslutningen till RoburformaAI tog för lång tid (timeout). Kontrollera nätverket och försök igen.'
-        );
-      }
-      throw err;
+      throw toNetworkError(err);
+    }
+  }
+
+  _adoptSessionCookie(headers) {
+    this.sessionCookie = extractSessionCookie(headers);
+    if (!this.sessionCookie) {
+      throw new Error('Inloggningen godkändes men ingen session togs emot. Försök igen.');
     }
   }
 
@@ -207,8 +218,7 @@ export class RoburAuthService {
       );
     }
 
-    const cookie = extractSessionCookie(res.headers);
-    if (cookie) this.sessionCookie = cookie;
+    this._adoptSessionCookie(res.headers);
 
     const normalized = normalizeUserPayload(data, fallbackFtp, fallbackProfile);
     return {
@@ -238,8 +248,7 @@ export class RoburAuthService {
       throw new Error(detailToText(data.detail) || 'Fel tvåfaktorskod. Försök igen.');
     }
 
-    const cookie = extractSessionCookie(res.headers);
-    if (cookie) this.sessionCookie = cookie;
+    this._adoptSessionCookie(res.headers);
 
     const normalized = normalizeUserPayload(data, fallbackFtp, fallbackProfile);
     return {

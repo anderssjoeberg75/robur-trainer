@@ -19,6 +19,8 @@ const MIN_PCT_FTP = 0.2;
 const MAX_PCT_FTP = 2.5;
 const MIN_BLOCK_SEC = 5;
 const MAX_BLOCK_SEC = 21600; // 6 hours
+const MAX_ZWO_CHARS = 4_194_304;
+const MAX_ZWO_POWER = 10; // ZWO power is a fraction of FTP; above this it must be % or watts
 
 function randomHex8() {
   const bytes = new Uint8Array(4);
@@ -134,7 +136,8 @@ export function targetWattsAtBlockProgress(block, progress0to1, ftpWatts = 200) 
 
 function parseAttrMap(attrStr) {
   const attrs = {};
-  const re = /([A-Za-z0-9_:-]+)\s*=\s*["']([^"']*)["']/g;
+  // The lookbehind keeps this linear: matching may only start at the beginning of a name (#63)
+  const re = /(?<![A-Za-z0-9_:-])([A-Za-z0-9_:-]+)\s*=\s*["']([^"']*)["']/g;
   let match;
   while ((match = re.exec(attrStr)) !== null) {
     attrs[match[1].toLowerCase()] = match[2];
@@ -340,6 +343,9 @@ const KNOWN_ZWO_BLOCK_TAGS = new Set([
 ]);
 
 export function parseZwoWorkout(xmlString, { id, source = 'zwo' } = {}) {
+  if (String(xmlString || '').length > MAX_ZWO_CHARS) {
+    throw new Error('Filen är för stor (max 4 MB tillåtet).');
+  }
   // 1. Strip XML comments in linear O(n) time (#26, #55)
   const xml = stripXmlComments(xmlString);
   const title = decodeXmlEntities(extractXmlText(xml, 'name')) || 'Importerat ZWO-pass';
@@ -366,6 +372,17 @@ export function parseZwoWorkout(xmlString, { id, source = 'zwo' } = {}) {
       continue;
     }
     if (tag === 'textevent') continue;
+
+    for (const [attr, raw] of Object.entries(attrs)) {
+      if (!/power/.test(attr) || !(Number(raw) > MAX_PCT_FTP)) continue;
+      if (Number(raw) > MAX_ZWO_POWER) {
+        throw new Error(
+          `Filen verkar ange effekt i procent eller watt (${raw}). ZWO ska ange andel av FTP, till exempel 0.95.`
+        );
+      }
+      const note = `Effekt över ${MAX_PCT_FTP * 100}% av FTP begränsades till ${MAX_PCT_FTP * 100}%.`;
+      if (!warnings.includes(note)) warnings.push(note);
+    }
 
     const dur = Number(attrs.duration || 60);
 
@@ -510,17 +527,21 @@ function parseDurationMinutes(rawVal, fallback = 60) {
   }
   const str = String(rawVal ?? '').trim();
   if (!str) return fallback;
+  const clock = /^(\d{1,2}):([0-5]\d)$/.exec(str); // "1:30" = 1 h 30 min
+  if (clock) return Number(clock[1]) * 60 + Number(clock[2]) || fallback;
+  const hours =
+    /(\d+(?:[.,]\d+)?)\s*(?:h|tim(?:me|mar)?)(?![a-zåäö])\s*(?:(\d{1,2})\s*(?:min(?:uter)?|m)?)?/i.exec(str);
+  if (hours) {
+    return Number(hours[1].replace(',', '.')) * 60 + Number(hours[2] || 0) || fallback;
+  }
   const numMatch = /(\d+(?:[.,]\d+)?)/.exec(str);
   if (!numMatch) return fallback;
   const val = Number(numMatch[1].replace(',', '.'));
   if (!Number.isFinite(val) || val <= 0) return fallback;
-  if (/\b(?:h|tim(?:me|mar)?)\b/i.test(str) && !/min/i.test(str)) {
-    return val * 60;
-  }
   return val;
 }
 
-function extractPowerPctFromClause(clause) {
+function extractPowerPctFromClause(clause, ftp) {
   const pctGlobalRe = /(\d{2,3})(?:\s*[-–]\s*(\d{2,3}))?\s*%/g;
   let m;
   while ((m = pctGlobalRe.exec(clause)) !== null) {
@@ -533,10 +554,15 @@ function extractPowerPctFromClause(clause) {
     const hi = m[2] ? Number(m[2]) : lo;
     return clampPct((lo + hi) / 200, 0.9);
   }
+  const watts = /(\d{2,4})(?:\s*[-–]\s*(\d{2,4}))?\s*(?:w|watt)\b/i.exec(clause);
+  if (watts) {
+    const midWatts = (Number(watts[1]) + Number(watts[2] || watts[1])) / 2;
+    return clampPct(midWatts / Math.max(50, Number(ftp) || 200), 0.9);
+  }
   return null;
 }
 
-function extractIntervalWorkPct(sourceText, matchIndex, matchLen, combinedText) {
+function extractIntervalWorkPct(sourceText, matchIndex, matchLen, combinedText, ftp) {
   const afterInterval = sourceText.slice(matchIndex + matchLen);
   // 1. Immediate interval segment right after NxM up to comma/period or rest/warmup keyword (#48)
   const immediateStop = afterInterval.search(
@@ -544,7 +570,7 @@ function extractIntervalWorkPct(sourceText, matchIndex, matchLen, combinedText) 
   );
   const immediateClause =
     immediateStop === -1 ? afterInterval : afterInterval.slice(0, immediateStop);
-  const directPct = extractPowerPctFromClause(immediateClause);
+  const directPct = extractPowerPctFromClause(immediateClause, ftp);
   if (directPct != null) return directPct;
 
   // 2. Explicit work clause anywhere after NxM (e.g. "6x3 min, vila 2 min på 50%, arbete 115%")
@@ -554,7 +580,7 @@ function extractIntervalWorkPct(sourceText, matchIndex, matchLen, combinedText) 
       continue;
     }
     if (/\b(?:arbete|intervall(?:er)?|work|on|ftp)\b/i.test(cl)) {
-      const workPct = extractPowerPctFromClause(cl);
+      const workPct = extractPowerPctFromClause(cl, ftp);
       if (workPct != null) return workPct;
     }
   }
@@ -572,6 +598,10 @@ function buildSafeSteadyBlocks(totalSec, combinedText, warnings, customWarning =
     );
   } else if (customWarning) {
     warnings.push(customWarning);
+  } else if (/\d\s*[x×]\s*\d/i.test(combinedText)) {
+    warnings.push(
+      'Texten ser ut att innehålla intervaller som inte kunde tolkas – passet skapades som jämn distans.'
+    );
   }
 
   const warmSec = Math.min(600, Math.round(totalSec * 0.15));
@@ -701,10 +731,19 @@ export function normalizeRoburPlannedWorkout(planItem, fallbackFtp = 200) {
     const combinedText = `${title} ${description}`;
 
     // #48: Require non-decimal prefix, support decimal comma & range, and disallow bare 'm' (meters)
-    const intervalRe =
-      /(?<![\d.,])(\d+)\s*[x×]\s*(\d+(?:[.,]\d+)?)(?:\s*[-–]\s*(\d+(?:[.,]\d+)?))?\s*(?:min(?:uter)?\b|['’′])/i;
-    const restRe =
-      /(?:(\d+(?:[.,]\d+)?)\s*(?:min(?:uter)?\b|['’′])\s*(?:vila|återhämtning|lugn(?:t)?|rest|recovery|easy))|(?:(?:vila|återhämtning|rest|recovery)\D{0,10}(\d+(?:[.,]\d+)?)\s*(?:min(?:uter)?\b|['’′]))|(?:\bmed\s+(\d+(?:[.,]\d+)?)\s*(?:min(?:uter)?\b|['’′]))/i;
+    const unit = "(min(?:uter)?\\b|s(?:ek(?:under)?)?\\b|['’′])";
+    const num = '(\\d+(?:[.,]\\d+)?)';
+    const intervalRe = new RegExp(
+      `(?<![\\d.,])(\\d+)\\s*[x×]\\s*${num}(?:\\s*[-–]\\s*${num})?\\s*${unit}`,
+      'i'
+    );
+    const restRe = new RegExp(
+      `(?:${num}\\s*${unit}\\s*(?:vila|återhämtning|lugn(?:t)?|rest|recovery|easy))` +
+        `|(?:(?:vila|återhämtning|rest|recovery)\\D{0,10}${num}\\s*${unit})` +
+        `|(?:\\bmed\\s+${num}\\s*${unit})`,
+      'i'
+    );
+    const secPerUnit = (u) => (/^s/i.test(u) ? 1 : 60);
 
     let matchSource = description;
     let intervalMatch = intervalRe.exec(description);
@@ -719,7 +758,7 @@ export function normalizeRoburPlannedWorkout(planItem, fallbackFtp = 200) {
       const onMinHi = intervalMatch[3]
         ? Number(intervalMatch[3].replace(',', '.'))
         : onMinLo;
-      const onSec = Math.max(10, Math.round(((onMinLo + onMinHi) / 2) * 60));
+      const onSec = Math.max(10, Math.round(((onMinLo + onMinHi) / 2) * secPerUnit(intervalMatch[4])));
 
       // #48: Reject impossible intervals whose work time alone exceeds planned duration
       if (repeat * onSec > totalSec) {
@@ -736,14 +775,17 @@ export function normalizeRoburPlannedWorkout(planItem, fallbackFtp = 200) {
           matchSource,
           intervalMatch.index,
           intervalMatch[0].length,
-          combinedText
+          combinedText,
+          fallbackFtp
         );
 
         const defaultOffSec = Math.max(30, Math.min(300, Math.round(onSec * 0.5)));
         const restMatch = restRe.exec(matchSource.slice(intervalMatch.index)) || restRe.exec(combinedText);
-        const rawRestStr = restMatch ? restMatch[1] || restMatch[2] || restMatch[3] : null;
-        const parsedRestMin = rawRestStr ? Number(rawRestStr.replace(',', '.')) : null;
-        let offSec = parsedRestMin ? Math.round(parsedRestMin * 60) : defaultOffSec;
+        const restIdx = restMatch ? [1, 3, 5].find((i) => restMatch[i]) : null;
+        const parsedRestSec = restIdx
+          ? Number(restMatch[restIdx].replace(',', '.')) * secPerUnit(restMatch[restIdx + 1])
+          : 0;
+        let offSec = parsedRestSec ? Math.round(parsedRestSec) : defaultOffSec;
 
         if (
           offSec > 2 * onSec ||

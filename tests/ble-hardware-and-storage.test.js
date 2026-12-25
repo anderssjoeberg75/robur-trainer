@@ -61,13 +61,12 @@ describe('BleHardwareManager (Serialized GATT Control & Wahoo KICKR + HR)', () =
     expect(info.name).toBe('Wahoo KICKR A1B2');
     expect(info.protocol).toBe('FTMS');
 
-    // Fire two rapid ERG target changes simultaneously — must serialize cleanly after 0x00 & 0x07
+    // Two rapid ERG targets: only the newest is sent, after 0x00 & 0x07 (#66)
     await Promise.all([mgr.setErgTargetWatts(180), mgr.setErgTargetWatts(220)]);
 
     expect(writtenPayloads[0]).toEqual([0x00]); // Request Control
     expect(writtenPayloads[1]).toEqual([0x07]); // Start / Resume
-    expect(writtenPayloads[2]).toEqual([0x05, 180, 0x00]);
-    expect(writtenPayloads[3]).toEqual([0x05, 220, 0x00]);
+    expect(writtenPayloads.slice(2)).toEqual([[0x05, 220, 0x00]]);
 
     // Simulate FTMS 0x2AD2 notification (Speed 32.00 km/h, Cadence 90 rpm, Power 220 W)
     const frame = new Uint8Array([0x44, 0x00, 0x80, 0x0c, 0xb4, 0x00, 0xdc, 0x00]);

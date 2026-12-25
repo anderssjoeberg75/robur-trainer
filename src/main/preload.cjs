@@ -2,6 +2,9 @@ const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('roburDesktop', {
   loadSettings: () => ipcRenderer.invoke('settings:load'),
+  consumeStorageWarnings: () => ipcRenderer.invoke('storage:consume-warnings'),
+  checkForUpdate: () => ipcRenderer.invoke('app:check-update'),
+  openReleasesPage: () => ipcRenderer.invoke('app:open-releases'),
   saveSettings: (partial) => ipcRenderer.invoke('settings:save', partial),
 
   // RoburformaAI Simple Login (Email + Password + 2FA, zero API keys!)
@@ -33,6 +36,9 @@ contextBridge.exposeInMainWorld('roburDesktop', {
   appendHistory: (entry) => ipcRenderer.invoke('history:append', entry),
   saveCompletedRide: (ridePayload) => ipcRenderer.invoke('history:save-ride', ridePayload),
   getCompletedRide: (rideId) => ipcRenderer.invoke('history:get-ride', rideId),
+  deleteRide: (rideId) => ipcRenderer.invoke('history:delete-ride', rideId),
+  backupHistory: () => ipcRenderer.invoke('history:backup'),
+  restoreHistory: () => ipcRenderer.invoke('history:restore'),
   updateRideUploads: (rideId, uploads) =>
     ipcRenderer.invoke('history:update-uploads', { rideId, uploads }),
 
