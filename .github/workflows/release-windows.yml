@@ -29,6 +29,9 @@ jobs:
       - name: Run TDD test suite
         run: npm test
 
+      - name: Run UI tests in the browser on the runner
+        run: npm run test:ui
+
       - name: Build Windows NSIS Setup (.exe)
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'

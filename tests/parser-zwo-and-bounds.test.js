@@ -33,13 +33,15 @@ describe('Workout Parser, ZWO Hardening, Watt Units & Bounds (#6, #8, #9, #26)',
       <workout_file>
         <name>Extreme</name>
         <workout>
-          <SteadyState Duration="60" Power="90" />
+          <SteadyState Duration="60" Power="3" />
           <SteadyState Duration="60" Power="abc" />
         </workout>
       </workout_file>
     `;
     const parsed = parseZwoWorkout(extremeZwo);
-    expect(parsed.blocks[0].powerStartPct).toBeLessThanOrEqual(2.5);
+    expect(parsed.blocks[0].powerStartPct).toBe(2.5);
+    expect(parsed.warnings.join()).toMatch(/begränsades/);
+    expect(() => parseZwoWorkout(extremeZwo.replace('"3"', '"95"'))).toThrow(/procent eller watt/); // #79
     expect(Number.isFinite(parsed.blocks[1].powerStartPct)).toBe(true);
     expect(parsed.blocks[1].powerStartPct).toBeGreaterThanOrEqual(0.2);
 

@@ -21,10 +21,13 @@ import {
   isSafeExternalUrl,
   assertMaxFileBytes,
 } from './ipc-security.js';
+import { RELEASES_PAGE, findNewerRelease } from '../core/update-check.js';
 import { configureWindowsDesktopIdentity } from './windows-desktop.js';
 import {
   RoburFormaClient,
   isCyclingOrEnduranceSession,
+  isWithinPlanWindow,
+  sortByScheduledDate,
 } from '../core/robur-api-client.js';
 import {
   RoburAuthService,
@@ -35,6 +38,7 @@ import {
   StravaWebSessionService,
   isAllowedAuthNavigationUrl,
 } from './strava-web-session.js';
+import { toNetworkError } from '../core/format.js';
 import {
   computeLocalHrZones,
   normalizeRoburPlannedWorkout,
@@ -58,6 +62,7 @@ let roburAuth = null;
 let stravaSession = null;
 let keepAliveTimer = null;
 let isRideActive = false;
+let activeUploads = 0;
 let isClosingConfirmed = false;
 let powerBlockerId = null;
 
@@ -196,6 +201,21 @@ function createMainWindow() {
         title: 'Pågående träningspass',
         message:
           'Du har ett pågående träningspass som inte är avslutat och sparat. Vill du verkligen stänga RoburTrainer?',
+      });
+      if (choice === 0) {
+        event.preventDefault();
+        return;
+      }
+      isClosingConfirmed = true;
+    } else if (activeUploads > 0 && !isClosingConfirmed) {
+      const choice = dialog.showMessageBoxSync(mainWindow, {
+        type: 'question',
+        buttons: ['Vänta', 'Stäng ändå'],
+        defaultId: 0,
+        cancelId: 0,
+        title: 'Passet skickas',
+        message:
+          'Ett pass håller på att skickas. Stänger du nu försöker RoburTrainer skicka det igen nästa gång du startar.',
       });
       if (choice === 0) {
         event.preventDefault();
@@ -409,7 +429,12 @@ function openInteractiveRoburLoginWindow() {
       }
     });
 
-    loginWin.loadURL(ROBUR_ORIGIN);
+    loginWin.loadURL(ROBUR_ORIGIN).catch((err) => {
+      // Redirects abort the original load; that is not a failure
+      if (finished || err?.code === 'ERR_ABORTED') return;
+      reject(toNetworkError(err));
+      if (!loginWin.isDestroyed()) loginWin.close();
+    });
   });
 }
 
@@ -442,6 +467,15 @@ function handleTrusted(channel, handler) {
   });
 }
 
+async function trackUpload(fn) {
+  activeUploads += 1;
+  try {
+    return await fn();
+  } finally {
+    activeUploads -= 1;
+  }
+}
+
 function registerIpcHandlers() {
   handleTrusted('ble:select-device', (_evt, deviceId) => {
     if (pendingBleCallback) {
@@ -467,10 +501,11 @@ function registerIpcHandlers() {
       ...s,
       baseUrl: safeBaseUrl(s.baseUrl),
       apiKey: undefined,
-      storageWarnings: storage.consumeWarnings(),
       ...getPublicRoburAuthStatus(),
     };
   });
+
+  handleTrusted('storage:consume-warnings', () => storage.consumeWarnings());
 
   handleTrusted('settings:save', (_evt, partial) => {
     const current = storage.loadSettings();
@@ -608,6 +643,7 @@ function registerIpcHandlers() {
             ftpWatts: bundle.athlete.ftpWatts,
             weightKg: bundle.athlete.weightKg,
             maxHr: bundle.athlete.maxHr,
+            maxHrSource: bundle.athlete.maxHrSource,
             restingHr: bundle.athlete.restingHr,
             customHrZones: bundle.hasRemoteHrZones ? bundle.hrZones : null,
           },
@@ -644,6 +680,7 @@ function registerIpcHandlers() {
         for (const item of rawPlan) {
           if (!item || item.status === 'done' || item.status === 'skipped_illness') continue;
           if (!isCyclingOrEnduranceSession(item)) continue;
+          if (!isWithinPlanWindow(item, days)) continue;
           try {
             plannedWorkouts.push(normalizeRoburPlannedWorkout(item, me.athlete.ftpWatts));
           } catch (err) {
@@ -669,7 +706,7 @@ function registerIpcHandlers() {
           bodyBattery: sum?.latest?.body_battery || null,
           sleepHours: sum?.latest?.sleep_hours || null,
         },
-        plannedWorkouts,
+        plannedWorkouts: sortByScheduledDate(plannedWorkouts),
         skippedWorkouts,
       };
     }
@@ -677,7 +714,7 @@ function registerIpcHandlers() {
 
   handleTrusted('robur:upload-workout', async (_evt, payload) => {
     const client = buildRoburClient();
-    return client.uploadCompletedWorkout(payload);
+    return trackUpload(() => client.uploadCompletedWorkout(payload));
   });
 
   /* ---------- Strava Direct Login & Auto-Upload ---------- */
@@ -697,7 +734,7 @@ function registerIpcHandlers() {
   });
 
   handleTrusted('strava:upload-tcx', async (_evt, payload) =>
-    stravaSession.uploadTcxActivity(payload)
+    trackUpload(() => stravaSession.uploadTcxActivity(payload))
   );
 
   /* ---------- Standalone Custom Workouts, Unlimited History & Per-Ride Payloads (#41) ---------- */
@@ -718,6 +755,29 @@ function registerIpcHandlers() {
   handleTrusted('history:update-uploads', (_evt, { rideId, uploads } = {}) =>
     storage.updateRideUploadStatus(rideId, uploads)
   );
+
+  handleTrusted('history:delete-ride', (_evt, rideId) => storage.deleteRide(rideId));
+  handleTrusted('history:backup', async () => {
+    const result = await dialog.showOpenDialog(mainWindow, {
+      title: 'Välj var säkerhetskopian ska sparas',
+      properties: ['openDirectory', 'createDirectory'],
+    });
+    if (result.canceled || result.filePaths.length === 0) return null;
+    return { folder: storage.backupTo(result.filePaths[0]) };
+  });
+  handleTrusted('history:restore', async () => {
+    const result = await dialog.showOpenDialog(mainWindow, {
+      title: 'Välj mappen med säkerhetskopian (RoburTrainer-backup-…)',
+      properties: ['openDirectory'],
+    });
+    if (result.canceled || result.filePaths.length === 0) return null;
+    return storage.restoreFrom(result.filePaths[0]);
+  });
+
+  handleTrusted('app:check-update', () =>
+    app.isPackaged ? findNewerRelease(app.getVersion()) : null
+  );
+  handleTrusted('app:open-releases', () => shell.openExternal(RELEASES_PAGE));
 
   handleTrusted('file:import-zwo', async () => {
     const result = await dialog.showOpenDialog(mainWindow, {
@@ -758,11 +818,16 @@ if (hasSingleInstanceLock) {
   app.whenReady().then(() => {
     lockDownAuthPartitions();
 
+    let savedSession;
+    let savedStrava;
     try {
       storage = new AppStorage({
         baseDir: path.join(app.getPath('userData'), 'robur-trainer-data'),
         cipher: safeStorage,
       });
+      // The files are first read here, so a locked file must be caught here too (#62)
+      savedSession = storage.loadRoburSession();
+      savedStrava = storage.loadStravaAuth();
     } catch (err) {
       dialog.showErrorBox(
         'Kunde inte läsa dina inställningar just nu',
@@ -772,7 +837,6 @@ if (hasSingleInstanceLock) {
       return;
     }
 
-    const savedSession = storage.loadRoburSession();
     roburAuth = new RoburAuthService({
       origin: ROBUR_ORIGIN,
       sessionCookie: savedSession.sessionCookie,
@@ -781,7 +845,6 @@ if (hasSingleInstanceLock) {
       startRoburKeepAlive();
     }
 
-    const savedStrava = storage.loadStravaAuth();
     stravaSession = new StravaWebSessionService({
       windowFactory: createStravaBrowserWindow,
       initialState: {
@@ -800,6 +863,10 @@ if (hasSingleInstanceLock) {
     app.on('activate', () => {
       if (BrowserWindow.getAllWindows().length === 0) createMainWindow();
     });
+  }).catch((err) => {
+    // Never keep running without a window: the process would hold the single-instance lock (#62)
+    dialog.showErrorBox('RoburTrainer kunde inte starta', String(err?.message || err));
+    app.exit(1);
   });
 }
 

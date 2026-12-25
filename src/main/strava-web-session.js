@@ -63,6 +63,15 @@ export function isStravaAuthenticatedUrl(urlString) {
   }
 }
 
+/**
+ * Stricter than isStravaAuthenticatedUrl: only pages that require an account count as proof of
+ * login. Athlete, club, route and activity pages can be viewed without one (#73).
+ */
+export function isStravaLoginProofUrl(urlString) {
+  if (!isStravaAuthenticatedUrl(urlString)) return false;
+  return /^\/(?:dashboard|onboarding|upload|athlete)(?:\/|$)/i.test(new URL(urlString).pathname);
+}
+
 function isValidStravaActivityUrl(urlString) {
   try {
     const u = new URL(String(urlString || ''));
@@ -92,6 +101,8 @@ export class StravaWebSessionService {
     uploadPollMs = 1200,
     maxPollAttempts = 30,
     navTimeoutMs = 45_000,
+    stepTimeoutMs = 15_000,
+    totalTimeoutMs = 120_000,
   } = {}) {
     this.windowFactory = windowFactory;
     this.onSaveState = onSaveState;
@@ -102,6 +113,8 @@ export class StravaWebSessionService {
     this.uploadPollMs = uploadPollMs;
     this.maxPollAttempts = maxPollAttempts;
     this.navTimeoutMs = navTimeoutMs;
+    this.stepTimeoutMs = stepTimeoutMs;
+    this.totalTimeoutMs = totalTimeoutMs;
   }
 
   getStatus() {
@@ -128,7 +141,7 @@ export class StravaWebSessionService {
       const handlePossibleAuth = async (_evt, navUrl) => {
         if (completed || win.isDestroyed()) return;
         const currentUrl = navUrl || win.webContents.getURL();
-        if (!isStravaAuthenticatedUrl(currentUrl)) return;
+        if (!isStravaLoginProofUrl(currentUrl)) return;
 
         try {
           const domInfo = await win.webContents.executeJavaScript(`
@@ -164,7 +177,10 @@ export class StravaWebSessionService {
       });
 
       win.loadURL(STRAVA_LOGIN_URL).catch((err) => {
-        if (!completed) reject(err);
+        // Redirects abort the original load; that is not a failure
+        if (completed || err?.code === 'ERR_ABORTED') return;
+        reject(err);
+        if (!win.isDestroyed()) win.close();
       });
     });
   }
@@ -187,6 +203,10 @@ export class StravaWebSessionService {
       title: 'Strava Auto-Upload',
     });
 
+    const deadlineMs = Date.now() + this.totalTimeoutMs;
+    const step = (promise) =>
+      withTimeout(promise, this.stepTimeoutMs, 'Strava svarade inte i tid (timeout). Försök igen.');
+
     try {
       await withTimeout(
         win.loadURL(STRAVA_UPLOAD_SELECT_URL),
@@ -203,12 +223,12 @@ export class StravaWebSessionService {
       }
 
       // Capture any pre-existing activity links BEFORE selecting the file (#50)
-      const checkReady = await win.webContents.executeJavaScript(`
+      const checkReady = await step(win.webContents.executeJavaScript(`
         (() => ({
           ready: Boolean(document.querySelector('input[type="file"]')),
           knownLinks: [...document.querySelectorAll('a[href*="/activities/"]')].map((a) => a.href),
         }))();
-      `);
+      `));
 
       if (!checkReady?.ready) {
         throw new Error('Kunde inte hitta uppladdningsfältet på Strava.');
@@ -218,22 +238,23 @@ export class StravaWebSessionService {
         Array.isArray(checkReady?.knownLinks) ? checkReady.knownLinks : []
       );
       let saveClicked = false;
+      let saveOutcomeUnknown = false;
 
       const dbg = win.webContents.debugger;
       dbg.attach('1.3');
       try {
-        const doc = await dbg.sendCommand('DOM.getDocument', {});
-        const fileInput = await dbg.sendCommand('DOM.querySelector', {
+        const doc = await step(dbg.sendCommand('DOM.getDocument', {}));
+        const fileInput = await step(dbg.sendCommand('DOM.querySelector', {
           nodeId: doc.root.nodeId,
           selector: 'input[type="file"]',
-        });
+        }));
         if (!fileInput?.nodeId) {
           throw new Error('Hittade inget filfält på Strava.');
         }
-        await dbg.sendCommand('DOM.setFileInputFiles', {
+        await step(dbg.sendCommand('DOM.setFileInputFiles', {
           nodeId: fileInput.nodeId,
           files: [tmpFile],
-        });
+        }));
       } finally {
         try {
           dbg.detach();
@@ -244,7 +265,7 @@ export class StravaWebSessionService {
 
       const knownArrJson = JSON.stringify([...knownLinks]);
 
-      for (let attempt = 0; attempt < this.maxPollAttempts; attempt++) {
+      for (let attempt = 0; attempt < this.maxPollAttempts && Date.now() < deadlineMs; attempt++) {
         await new Promise((r) => setTimeout(r, this.uploadPollMs));
 
         const currentUrl = win.webContents.getURL();
@@ -256,7 +277,7 @@ export class StravaWebSessionService {
           };
         }
 
-        const step = await win.webContents.executeJavaScript(`
+        const pollScript = `
           (() => {
             const known = new Set(${knownArrJson});
             const dupLink = document.querySelector('.error a[href*="/activities/"], .alert-error a[href*="/activities/"]');
@@ -303,40 +324,49 @@ export class StravaWebSessionService {
 
             return { waiting: true };
           })();
-        `);
-
-        if (step?.error) {
-          throw new Error(`Strava rapporterade: ${step.error}`);
+        `;
+        let result;
+        try {
+          result = await step(win.webContents.executeJavaScript(pollScript));
+        } catch {
+          // The page may have started navigating because Save was just clicked. Reporting a
+          // failure here could make the user upload the ride twice (#72).
+          saveOutcomeUnknown = true;
+          continue;
         }
-        if (step?.saving) {
+
+        if (result?.error) {
+          throw new Error(`Strava rapporterade: ${result.error}`);
+        }
+        if (result?.saving) {
           saveClicked = true;
         }
-        if (step?.done && step.activityUrl) {
-          if (step.duplicate && isValidStravaActivityUrl(step.activityUrl)) {
+        if (result?.done && result.activityUrl) {
+          if (result.duplicate && isValidStravaActivityUrl(result.activityUrl)) {
             return {
               pending: false,
               duplicate: true,
               status: 'Passet fanns redan på Strava',
-              activityUrl: step.activityUrl,
+              activityUrl: result.activityUrl,
             };
           }
           // Reject any pre-existing link seen before Save was clicked (#50)
           if (
-            isValidStravaActivityUrl(step.activityUrl) &&
-            !knownLinks.has(step.activityUrl) &&
+            isValidStravaActivityUrl(result.activityUrl) &&
+            !knownLinks.has(result.activityUrl) &&
             (saveClicked || knownLinks.size === 0)
           ) {
             return {
               pending: false,
               duplicate: false,
               status: 'Uppladdad till Strava',
-              activityUrl: step.activityUrl,
+              activityUrl: result.activityUrl,
             };
           }
         }
       }
 
-      if (!saveClicked) {
+      if (!saveClicked && !saveOutcomeUnknown) {
         throw new Error('Passet blev inte sparat på Strava – försök igen.');
       }
 

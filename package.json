@@ -9,6 +9,7 @@
   "scripts": {
     "start": "node scripts/launch.js",
     "test": "vitest run",
+    "test:ui": "vitest run --config vitest.ui.config.js",
     "test:watch": "vitest",
     "build:icon": "node scripts/generate-icon.js",
     "dist:win": "node scripts/generate-icon.js && electron-builder --win nsis --x64 --publish never"
@@ -52,6 +53,7 @@
   "devDependencies": {
     "electron": "^45.8.2",
     "electron-builder": "^26.18.0",
+    "playwright-core": "^1.66.1",
     "vitest": "^5.1.2"
   },
   "overrides": {

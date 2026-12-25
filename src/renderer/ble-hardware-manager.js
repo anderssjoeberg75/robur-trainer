@@ -46,6 +46,9 @@ export class BleHardwareManager {
 
     this._writeQueue = Promise.resolve();
     this._controlGen = 0;
+    this._cmdSeq = 0;
+    this._regaining = false;
+    this._controlDeniedWarned = false;
     this._prevCrankSample = null;
     this._lastCrankAdvanceMs = 0;
     this._lastTelemetryMs = 0;
@@ -95,10 +98,11 @@ export class BleHardwareManager {
     });
   }
 
-  _enqueueControlWrite(uint8Frame) {
+  _enqueueControlWrite(uint8Frame, isStale = () => false) {
     if (!this.controlChar) return Promise.resolve();
     const char = this.controlChar;
     const task = async () => {
+      if (isStale()) return; // A newer setpoint replaced this one while it was queued (#66)
       if (typeof char.writeValueWithResponse === 'function') {
         await char.writeValueWithResponse(uint8Frame);
       } else {
@@ -113,6 +117,8 @@ export class BleHardwareManager {
   async _setupTrainerGatt(device) {
     const server = await device.gatt.connect();
     if (this.trainerDevice !== device) return null;
+    this._controlDeniedWarned = false;
+    this._regaining = false;
 
     this._controlGen += 1;
     this._lastSentErgWatts = null;
@@ -166,9 +172,25 @@ export class BleHardwareManager {
               this._controlGen += 1;
               this._lastSentErgWatts = null;
               this._lastSentResistancePct = null;
+              // The control request (0x00) or Start (0x07) itself was denied: retrying at once
+              // would answer every denial with two new commands (#65).
+              if (bytes[1] === 0x00 || bytes[1] === 0x07) {
+                if (!this._controlDeniedWarned) {
+                  this._controlDeniedWarned = true;
+                  this.onControlWarning(
+                    'KICKR nekar styrning — troligen styrs den av ett annat program. Stäng det och anslut igen.'
+                  );
+                }
+                return;
+              }
+              if (this._regaining) return;
+              this._regaining = true;
               void this._enqueueControlWrite(encodeFtmsRequestControl())
                 .then(() => this._enqueueControlWrite(encodeFtmsStartOrResume()))
-                .catch(() => {});
+                .catch(() => {})
+                .finally(() => {
+                  this._regaining = false;
+                });
             }
           });
         }
@@ -450,19 +472,21 @@ export class BleHardwareManager {
     if (this._lastSentErgWatts === rounded) return;
     this._lastSentResistancePct = null;
     const gen = this._controlGen;
+    const seq = ++this._cmdSeq;
+    const isStale = () => seq !== this._cmdSeq;
 
     try {
       if (this.trainerProtocol === 'FTMS') {
-        await this._enqueueControlWrite(encodeFtmsTargetPower(rounded));
+        await this._enqueueControlWrite(encodeFtmsTargetPower(rounded), isStale);
       } else if (this.trainerProtocol === 'WAHOO_CPS') {
-        await this._enqueueControlWrite(encodeWahooErgPower(rounded));
+        await this._enqueueControlWrite(encodeWahooErgPower(rounded), isStale);
       }
-      if (gen === this._controlGen) {
+      if (gen === this._controlGen && !isStale()) {
         this._lastSentErgWatts = rounded;
       }
       this._consecutiveControlFailures = 0;
     } catch (err) {
-      if (gen === this._controlGen) {
+      if (gen === this._controlGen && !isStale()) {
         this._lastSentErgWatts = null;
       }
       this._consecutiveControlFailures += 1;
@@ -479,20 +503,22 @@ export class BleHardwareManager {
     if (this._lastSentResistancePct === pct) return;
     this._lastSentErgWatts = null;
     const gen = this._controlGen;
+    const seq = ++this._cmdSeq;
+    const isStale = () => seq !== this._cmdSeq;
 
     try {
       if (this.trainerProtocol === 'FTMS') {
         const gradePercent = -2 + (pct / 100) * 14;
-        await this._enqueueControlWrite(encodeFtmsIndoorBikeSimulation({ gradePercent }));
+        await this._enqueueControlWrite(encodeFtmsIndoorBikeSimulation({ gradePercent }), isStale);
       } else if (this.trainerProtocol === 'WAHOO_CPS') {
-        await this._enqueueControlWrite(encodeWahooResistanceLevel(pct));
+        await this._enqueueControlWrite(encodeWahooResistanceLevel(pct), isStale);
       }
-      if (gen === this._controlGen) {
+      if (gen === this._controlGen && !isStale()) {
         this._lastSentResistancePct = pct;
       }
       this._consecutiveControlFailures = 0;
     } catch (err) {
-      if (gen === this._controlGen) {
+      if (gen === this._controlGen && !isStale()) {
         this._lastSentResistancePct = null;
       }
       this._consecutiveControlFailures += 1;
@@ -504,6 +530,7 @@ export class BleHardwareManager {
   }
 
   async releaseLoad() {
+    this._cmdSeq += 1;
     this._controlGen += 1;
     this._lastSentErgWatts = null;
     this._lastSentResistancePct = null;

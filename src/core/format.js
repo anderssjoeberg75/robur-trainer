@@ -57,3 +57,13 @@ export function detailToText(detail) {
   }
   return String(detail);
 }
+
+export function toNetworkError(err, service = 'RoburformaAI') {
+  if (err?.name === 'TimeoutError' || err?.name === 'AbortError') {
+    return new Error(
+      `Anslutningen till ${service} tog för lång tid (timeout). Kontrollera internetanslutningen och försök igen.`,
+      { cause: err }
+    );
+  }
+  return new Error(`Kunde inte nå ${service}. Kontrollera internetanslutningen.`, { cause: err });
+}
