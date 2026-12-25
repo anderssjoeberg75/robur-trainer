@@ -4,7 +4,10 @@ import { $, state } from './state.js';
 
 export function switchView(viewName) {
   document.querySelectorAll('.nav-tab').forEach((btn) => {
-    btn.classList.toggle('active', btn.dataset.view === viewName);
+    const isActive = btn.dataset.view === viewName;
+    btn.classList.toggle('active', isActive);
+    if (isActive) btn.setAttribute('aria-current', 'page');
+    else btn.removeAttribute('aria-current');
   });
   document.querySelectorAll('.view-pane').forEach((pane) => {
     pane.classList.toggle('active', pane.id === `view-${viewName}`);

@@ -7,7 +7,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { installFakeDesktop } from './fake-desktop.js';
 
 const SRC = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'src');
-const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png' };
+const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.jpg': 'image/jpeg' };
 const LOGGED_IN = { loggedIn: true, email: 'a@example.com' };
 const STRAVA = { connected: true, athleteName: 'Test' };
 const MIXED_ZWO = {
@@ -74,10 +74,36 @@ describe('Renderer in a real browser', () => {
   it('starts with every button working and the built-in workouts visible', async () => {
     await open();
     expect(await page.locator('.workout-card').count()).toBe(12);
+    // The background must really load under the page's content security policy
+    const background = await page.evaluate(async () => {
+      const img = new Image();
+      img.src = getComputedStyle(document.body, '::before').backgroundImage.slice(5, -2);
+      await img.decode();
+      return img.naturalWidth;
+    });
+    expect(background).toBeGreaterThan(1900);
     expect(await page.isVisible('#recovery-banner')).toBe(false);
     expect(await page.isVisible('#update-banner')).toBe(false);
     await page.click('[data-view=cockpit]');
     expect(await page.isVisible('#view-cockpit')).toBe(true);
+  });
+
+  it('navigates with the dock, which names each button and never covers the last controls', async () => {
+    await open();
+    await page.setViewportSize({ width: 1024, height: 700 });
+    await page.hover('[data-view=cockpit]');
+    await page.waitForFunction(
+      () => getComputedStyle(document.querySelector('[data-view=cockpit] .dock-label')).opacity === '1'
+    );
+    await page.click('[data-view=cockpit]');
+    expect(await page.getAttribute('[data-view=cockpit]', 'aria-current')).toBe('page');
+    expect(await page.locator('.dock [aria-current]').count()).toBe(1);
+    await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+    const dock = await page.locator('.dock').boundingBox();
+    const controls = await page.locator('.trainer-control-bar').boundingBox();
+    expect(controls.y + controls.height).toBeLessThanOrEqual(dock.y);
+    await page.click('#btn-open-settings');
+    expect(await page.isVisible('#modal-settings')).toBe(true);
   });
 
   it('#62: one unreadable file does not disable the app', async () => {

@@ -1,11 +1,14 @@
 :root {
   --bg-canvas: #0b101b;
-  --bg-surface: #121a2b;
-  --bg-elevated: #182238;
-  --border-subtle: rgba(255, 255, 255, 0.09);
+  /* Glass panels over the background image. No blur on these: many blurred panels are
+     heavy for the graphics chip during a ride, and the image is calm enough without it. */
+  --bg-surface: rgba(9, 17, 38, 0.52);
+  --bg-elevated: rgba(148, 178, 235, 0.16);
+  --bg-inset: rgba(4, 9, 22, 0.42);
+  --border-subtle: rgba(255, 255, 255, 0.14);
   --border-bright: rgba(255, 255, 255, 0.22);
   --text-primary: #f8fafc;
-  --text-secondary: #94a3b8;
+  --text-secondary: #bccae0;
   --accent-emerald: #10b981;
   --accent-cyan: #06b6d4;
   --accent-amber: #f59e0b;
@@ -35,12 +38,21 @@
 }
 
 body {
-  background: radial-gradient(circle at 50% -10%, #16223b 0%, var(--bg-canvas) 55%);
+  background: var(--bg-canvas);
   color: var(--text-primary);
   font-family: 'Segoe UI', Inter, system-ui, -apple-system, sans-serif;
   min-height: 100vh;
   overflow-x: hidden;
   user-select: none;
+}
+
+/* Fixed layer of its own, so scrolling never repaints the image */
+body::before {
+  content: '';
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  background: url('./background.jpg') center / cover no-repeat;
 }
 
 code {
@@ -64,7 +76,7 @@ code {
   justify-content: space-between;
   align-items: center;
   padding: 0.75rem 1.5rem;
-  background: rgba(11, 16, 27, 0.90);
+  background: rgba(8, 14, 32, 0.55);
   backdrop-filter: blur(16px);
   border-bottom: 1px solid var(--border-subtle);
   gap: 1rem;
@@ -99,43 +111,90 @@ code {
   color: var(--text-secondary);
 }
 
-.primary-nav {
+/* Floating glass dock (main navigation) */
+.dock {
+  position: fixed;
+  left: 50%;
+  bottom: 1.1rem;
+  transform: translateX(-50%);
+  z-index: 110; /* Above the page, below modals */
   display: flex;
+  align-items: center;
   gap: 0.35rem;
+  padding: 0.4rem;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(24, 34, 56, 0.72);
+  backdrop-filter: blur(22px) saturate(150%);
+  box-shadow: 0 14px 38px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.1);
 }
 
-.nav-tab {
-  background: transparent;
-  border: none;
-  color: var(--text-secondary);
-  font-weight: 700;
-  font-size: 0.9rem;
-  padding: 0.5rem 0.9rem;
-  border-radius: 8px;
-  cursor: pointer;
+.dock-btn {
   position: relative;
-  transition: all 0.15s ease;
+  display: grid;
+  place-items: center;
+  width: 46px;
+  height: 46px;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.82);
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
 }
 
-.nav-tab:hover {
+.dock-btn svg {
+  width: 21px;
+  height: 21px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.9;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.dock-btn:hover {
   color: #fff;
-  background: rgba(255, 255, 255, 0.05);
+  background: rgba(255, 255, 255, 0.13);
 }
 
-.nav-tab.active {
-  color: #fff;
-  background: rgba(255, 255, 255, 0.1);
+.dock-btn.active {
+  background: #f8fafc;
+  color: #0b101b;
 }
 
-.nav-tab.active::after {
-  content: '';
+.dock-btn:focus-visible {
+  outline: 2px solid #93c5fd;
+  outline-offset: 2px;
+}
+
+.dock-divider {
+  width: 1px;
+  height: 22px;
+  margin: 0 0.2rem;
+  background: rgba(255, 255, 255, 0.18);
+}
+
+.dock-label {
   position: absolute;
-  left: 16%;
-  right: 16%;
-  bottom: 2px;
-  height: 2px;
-  background: #fff;
-  border-radius: 2px;
+  bottom: calc(100% + 0.75rem);
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 0.3rem 0.65rem;
+  border-radius: 8px;
+  background: #060a13;
+  color: #fff;
+  font-size: 0.78rem;
+  font-weight: 600;
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.12s ease;
+}
+
+.dock-btn:hover .dock-label,
+.dock-btn:focus-visible .dock-label {
+  opacity: 1;
 }
 
 .ftp-chip {
@@ -257,20 +316,6 @@ code {
   color: #6ee7b7;
 }
 
-.btn-outline-sm {
-  background: transparent;
-  color: var(--text-primary);
-  border: 1px solid var(--border-subtle);
-  padding: 0.4rem 0.8rem;
-  border-radius: 999px;
-  font-size: 0.8rem;
-  font-weight: 600;
-  cursor: pointer;
-}
-.btn-outline-sm:hover {
-  border-color: var(--border-bright);
-}
-
 .btn-lg {
   padding: 0.72rem 1.4rem;
   font-size: 0.95rem;
@@ -286,7 +331,7 @@ code {
 }
 
 .input-control {
-  background: #0d1424;
+  background: rgba(6, 12, 28, 0.6);
   border: 1px solid var(--border-subtle);
   color: var(--text-primary);
   padding: 0.52rem 0.8rem;
@@ -305,6 +350,7 @@ code {
   max-width: 1320px;
   margin: 0 auto;
   padding: 1.25rem 1.5rem 3rem;
+  padding-bottom: 6.5rem; /* Keeps the last content clear of the dock */
 }
 
 .view-pane {
@@ -315,7 +361,7 @@ code {
 }
 
 .toast-bar {
-  background: rgba(16, 185, 129, 0.16);
+  background: rgba(8, 62, 58, 0.78);
   border: 1px solid rgba(16, 185, 129, 0.4);
   color: #a7f3d0;
   padding: 0.65rem 1rem;
@@ -325,7 +371,7 @@ code {
   font-weight: 600;
 }
 .toast-bar.error {
-  background: rgba(239, 68, 68, 0.16);
+  background: rgba(92, 22, 34, 0.82);
   border-color: rgba(239, 68, 68, 0.45);
   color: #fecaca;
 }
@@ -338,7 +384,7 @@ code {
   gap: 1.5rem;
   padding: 1.25rem 1.5rem;
   border-radius: 16px;
-  background: linear-gradient(135deg, rgba(30, 46, 78, 0.72), rgba(18, 26, 43, 0.9));
+  background: linear-gradient(135deg, rgba(40, 66, 122, 0.45), rgba(9, 17, 38, 0.55));
   border: 1px solid rgba(96, 165, 250, 0.22);
   margin-bottom: 1.75rem;
   flex-wrap: wrap;
@@ -438,7 +484,7 @@ code {
   font-weight: 800;
   letter-spacing: 0.5px;
   text-transform: uppercase;
-  background: rgba(255, 255, 255, 0.1);
+  background: rgba(4, 9, 22, 0.72); /* Dark base keeps the zone colours readable */
   border: 1px solid rgba(255, 255, 255, 0.16);
 }
 
@@ -450,7 +496,7 @@ code {
 
 .card-footer {
   padding: 0.75rem 0.95rem;
-  background: rgba(9, 13, 22, 0.88);
+  background: var(--bg-inset);
   border-top: 1px solid rgba(255, 255, 255, 0.05);
   display: flex;
   flex-direction: column;
@@ -471,7 +517,7 @@ code {
 
 .empty-plan-box {
   grid-column: 1 / -1;
-  background: rgba(18, 26, 43, 0.55);
+  background: var(--bg-surface);
   border: 1px dashed var(--border-subtle);
   border-radius: 12px;
   padding: 1.35rem;
@@ -669,7 +715,7 @@ code {
   height: 270px;
   display: block;
   border-radius: 8px;
-  background: #090e18;
+  background: var(--bg-inset);
 }
 
 .trainer-control-bar {
@@ -896,8 +942,8 @@ input[type="range"] {
   position: fixed;
   inset: 0;
   z-index: 200;
-  background: rgba(4, 7, 14, 0.78);
-  backdrop-filter: blur(6px);
+  background: rgba(4, 8, 20, 0.6);
+  backdrop-filter: blur(14px);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -905,7 +951,7 @@ input[type="range"] {
 }
 
 .modal-dialog {
-  background: #111829;
+  background: rgba(14, 23, 48, 0.82);
   border: 1px solid var(--border-bright);
   border-radius: 18px;
   width: 100%;
@@ -951,7 +997,7 @@ input[type="range"] {
 }
 
 .modal-chart-wrap {
-  background: #090e18;
+  background: var(--bg-inset);
   border: 1px solid var(--border-subtle);
   border-radius: 12px;
   padding: 0.75rem;
@@ -1097,7 +1143,7 @@ input[type="range"] {
 .builder-step-inputs input {
   width: 66px;
   padding: 0.3rem 0.45rem;
-  background: #0d1424;
+  background: rgba(6, 12, 28, 0.6);
   border: 1px solid var(--border-subtle);
   color: #fff;
   border-radius: 6px;
