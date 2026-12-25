@@ -80,6 +80,24 @@ describe('Renderer in a real browser', () => {
     expect(await page.isVisible('#view-cockpit')).toBe(true);
   });
 
+  it('navigates with the dock, which names each button and never covers the last controls', async () => {
+    await open();
+    await page.setViewportSize({ width: 1024, height: 700 });
+    await page.hover('[data-view=cockpit]');
+    await page.waitForFunction(
+      () => getComputedStyle(document.querySelector('[data-view=cockpit] .dock-label')).opacity === '1'
+    );
+    await page.click('[data-view=cockpit]');
+    expect(await page.getAttribute('[data-view=cockpit]', 'aria-current')).toBe('page');
+    expect(await page.locator('.dock [aria-current]').count()).toBe(1);
+    await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+    const dock = await page.locator('.dock').boundingBox();
+    const controls = await page.locator('.trainer-control-bar').boundingBox();
+    expect(controls.y + controls.height).toBeLessThanOrEqual(dock.y);
+    await page.click('#btn-open-settings');
+    expect(await page.isVisible('#modal-settings')).toBe(true);
+  });
+
   it('#62: one unreadable file does not disable the app', async () => {
     await open({ customWorkoutsError: 'EBUSY: locked' });
     expect(await page.locator('.workout-card').count()).toBe(12);
