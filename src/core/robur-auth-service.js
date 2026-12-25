@@ -1,11 +1,14 @@
 /**
  * Direct authentication service for https://app.roburformaai.app
  * using email + password (+ TOTP/backup-code 2FA when enabled) — zero manual API keys.
+ * Sends required Origin/Referer headers for CSRF validation and handles healthchat_session.
  */
 
 import { detailToText } from './format.js';
 
 const DEFAULT_ORIGIN = 'https://app.roburformaai.app';
+const ALLOWED_COOKIE_NAMES = new Set(['healthchat_session', 'session_token', 'hc_device']);
+const PRIMARY_SESSION_NAMES = new Set(['healthchat_session', 'session_token']);
 
 function timeoutSignal(ms = 30_000) {
   return typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
@@ -15,9 +18,28 @@ function timeoutSignal(ms = 30_000) {
 
 export function sanitizeSessionCookie(raw) {
   const str = String(raw || '').trim();
-  if (!str || /[\r\n]/.test(str)) return '';
-  if (!/^session_token=[A-Za-z0-9._~-]+$/.test(str)) return '';
-  return str;
+  if (!str || /[\r\n\x00-\x1f]/.test(str)) return '';
+
+  const parts = str
+    .split(';')
+    .map((p) => p.trim())
+    .filter(Boolean);
+
+  const validPairs = [];
+  let hasPrimarySession = false;
+
+  for (const part of parts) {
+    const eqIdx = part.indexOf('=');
+    if (eqIdx <= 0) return '';
+    const name = part.slice(0, eqIdx).trim();
+    const val = part.slice(eqIdx + 1).trim();
+    if (!ALLOWED_COOKIE_NAMES.has(name)) return '';
+    if (!val || !/^[A-Za-z0-9._~|=-]+$/.test(val)) return '';
+    if (PRIMARY_SESSION_NAMES.has(name)) hasPrimarySession = true;
+    validPairs.push(`${name}=${val}`);
+  }
+
+  return hasPrimarySession ? validPairs.join('; ') : '';
 }
 
 function extractSessionCookie(headers) {
@@ -30,11 +52,30 @@ function extractSessionCookie(headers) {
     const raw = headers.get('set-cookie');
     if (raw) setCookies = [raw];
   }
+
+  let sessionPair = '';
+  let devicePair = '';
+
   for (const item of setCookies) {
-    const match = /\bsession_token=([A-Za-z0-9._~-]+)/i.exec(item);
-    if (match) return sanitizeSessionCookie(`session_token=${match[1]}`);
+    const hcMatch = /\bhealthchat_session=([A-Za-z0-9._~|=-]+)/.exec(item);
+    if (hcMatch) {
+      sessionPair = `healthchat_session=${hcMatch[1]}`;
+    } else if (!sessionPair) {
+      const legacyMatch = /\bsession_token=([A-Za-z0-9._~|=-]+)/.exec(item);
+      if (legacyMatch) {
+        sessionPair = `session_token=${legacyMatch[1]}`;
+      }
+    }
+
+    const devMatch = /\bhc_device=([A-Za-z0-9._~|=-]+)/.exec(item);
+    if (devMatch) {
+      devicePair = `hc_device=${devMatch[1]}`;
+    }
   }
-  return '';
+
+  if (!sessionPair) return '';
+  const combined = devicePair ? `${sessionPair}; ${devicePair}` : sessionPair;
+  return sanitizeSessionCookie(combined);
 }
 
 function estimateMaxHrFromBirthDate(birthDateIso) {
@@ -45,7 +86,7 @@ function estimateMaxHrFromBirthDate(birthDateIso) {
   return Math.round(208 - 0.7 * age);
 }
 
-function normalizeUserPayload(data = {}, fallbackFtp = 200, fallbackProfile = {}) {
+export function normalizeUserPayload(data = {}, fallbackFtp = 200, fallbackProfile = {}) {
   const prof = data.profile || data || {};
   const ftpWatts =
     Number(
@@ -102,6 +143,8 @@ export class RoburAuthService {
       'Content-Type': 'application/json',
       Accept: 'application/json',
       'Accept-Language': 'sv',
+      Origin: this.origin,
+      Referer: `${this.origin}/`,
       ...extra,
     };
     const cleanCookie = sanitizeSessionCookie(this.sessionCookie);

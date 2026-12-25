@@ -215,6 +215,8 @@ export function formatRoburActivityPayload({
   rpe = 7,
   userComment = '',
   date = localDateString(),
+  startTime = '12:00',
+  clientActivityId = null,
 }) {
   const lines = [
     `[RoburTrainer • Wahoo KICKR] ${workoutTitle}`,
@@ -260,21 +262,38 @@ export function formatRoburActivityPayload({
     lines.push(`Kommentar: ${userComment.trim()}`);
   }
 
-  const notes = lines.join('\n');
+  const notes = lines.join('\n').slice(0, 2000);
+  const cleanName = String(workoutTitle || 'Trainerpass (Wahoo KICKR)').trim().slice(0, 160) || 'Trainerpass';
+  const distanceKm = Number(((Number(summary.distanceMeters) || 0) / 1000).toFixed(2));
+  const validStartTime = /^([01]\d|2[0-3]):[0-5]\d$/.test(String(startTime || ''))
+    ? String(startTime)
+    : '12:00';
 
   const strict = {
     activity_type: 'indoor_cycling',
+    activity_name: cleanName,
     date,
-    duration_minutes: summary.durationMinutes,
+    start_time: validStartTime,
+    duration_minutes: Math.max(1, Number(summary.durationMinutes) || 1),
+    distance_km: distanceKm,
     distance_meters: summary.distanceMeters,
     calories: summary.caloriesKcal,
     rpe: Math.max(1, Math.min(10, Math.round(Number(rpe) || 7))),
     notes,
+    source: 'RoburTrainer',
+    ...(clientActivityId && /^[A-Za-z0-9._:-]{1,64}$/.test(String(clientActivityId))
+      ? { client_activity_id: String(clientActivityId) }
+      : {}),
   };
+
+  const safeAvgHr =
+    summary.avgHrBpm && summary.avgHrBpm >= 30 && summary.avgHrBpm <= 250
+      ? Math.round(summary.avgHrBpm)
+      : undefined;
 
   const extended = {
     ...strict,
-    avg_hr: summary.avgHrBpm,
+    ...(safeAvgHr ? { avg_hr: safeAvgHr } : {}),
     max_hr: summary.maxHrBpm,
     power_w: summary.avgPowerWatts,
     weighted_power_w: summary.normalizedPowerWatts,
