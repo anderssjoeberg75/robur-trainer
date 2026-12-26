@@ -162,4 +162,52 @@ describe('Persistent 365-Day Saved Login ("Håll mig inloggad") across Desktop &
       })
     ).rejects.toThrow(/CORS|API-nyckel|hck_|Store/i);
   });
+
+  it('invokes browser window.fetch without Illegal invocation (never binds this to RoburFormaClient)', async () => {
+    // Simulate real Chrome/Edge window.fetch which throws TypeError: Illegal invocation if `this` is a RoburFormaClient
+    function strictBrowserFetch(url, opts = {}) {
+      if (this && this !== globalThis) {
+        throw new TypeError("Failed to execute 'fetch' on 'Window': Illegal invocation");
+      }
+      const u = String(url);
+      if (u.endsWith('/api/v1/external/token') && opts.method === 'POST') {
+        return Promise.resolve({
+          ok: true,
+          status: 200,
+          json: async () => ({
+            status: 'authenticated',
+            email: 'anders@andrix.se',
+            api_key: 'hck_browser_bind_ok_1234567890',
+          }),
+        });
+      }
+      if (u.endsWith('/api/v1/external/profile')) {
+        return Promise.resolve({
+          ok: true,
+          status: 200,
+          json: async () => ({ cycling_ftp: 260, weight_kg: 76, max_hr: 185, resting_hr: 50 }),
+        });
+      }
+      if (u.includes('/api/v1/external/training-plan')) {
+        return Promise.resolve({ ok: true, status: 200, json: async () => ({ sessions: [] }) });
+      }
+      if (u.includes('/api/v1/external/summary')) {
+        return Promise.resolve({ ok: true, status: 200, json: async () => ({ days: [] }) });
+      }
+      return Promise.resolve({ ok: false, status: 404, json: async () => ({}) });
+    }
+
+    const bridge = createWebDesktopBridge({
+      kvStore: createMemoryKeyValueStore(),
+      fetchFn: strictBrowserFetch,
+    });
+    const res = await bridge.loginRobur({
+      email: 'anders@andrix.se',
+      password: 'mittLosenord123',
+      keepSignedIn: true,
+    });
+    expect(res.status).toBe('authenticated');
+    expect(res.loggedIn).toBe(true);
+    expect(res.athlete.ftpWatts).toBe(260);
+  });
 });

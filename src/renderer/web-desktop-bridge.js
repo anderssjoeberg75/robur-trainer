@@ -139,14 +139,20 @@ function defaultDownloadFile({ fileName, content, mimeType = 'application/vnd.ga
   return { saved: true, filePath: fileName };
 }
 
+const defaultBrowserFetch = (...args) => globalThis.fetch(...args);
+
 export function createWebDesktopBridge({
   kvStore = createBrowserKeyValueStore(),
-  fetchFn = globalThis.fetch,
+  fetchFn = defaultBrowserFetch,
   wakeLockApi = globalThis.navigator?.wakeLock || null,
   openUrlFn = defaultOpenUrl,
   downloadFileFn = defaultDownloadFile,
   bridgeBaseUrl = null,
 } = {}) {
+  const safeFetch =
+    fetchFn === globalThis.fetch && typeof globalThis.fetch === 'function'
+      ? defaultBrowserFetch
+      : (...args) => fetchFn(...args);
   let activeWakeLock = null;
   let activeRide = false;
   let bridgeMode = null; // null | 'local-node' | 'browser-only'
@@ -369,7 +375,7 @@ export function createWebDesktopBridge({
         const client = new RoburFormaClient({
           apiKey,
           baseUrl: DEFAULT_BASE_URL,
-          fetchFn,
+          fetchFn: safeFetch,
         });
         const bundle = await client.syncAthleteAndWorkouts({
           days: 14,
@@ -404,14 +410,13 @@ export function createWebDesktopBridge({
 
       const throwFriendlyCorsOrNetError = (err) => {
         const msg = String(err?.message || '');
-        const causeName = String(err?.cause?.name || err?.name || '');
         const isOffline =
           typeof globalThis.navigator !== 'undefined' &&
           globalThis.navigator?.onLine === false;
         if (
           !isOffline &&
-          (causeName === 'TypeError' ||
-            /Failed to fetch|NetworkError|CORS|Kunde inte nå RoburformaAI/i.test(msg))
+          !/Illegal invocation/i.test(msg) &&
+          /Failed to fetch|NetworkError|Load failed|CORS|Kunde inte nå RoburformaAI/i.test(msg)
         ) {
           throw new Error(
             'Direkt webbläsarinloggning från github.io blockeras just nu av CORS-skyddet på app.roburformaai.app. Använd Microsoft Store-appen / Starta-RoburIndoorCycling-Webb.cmd (sparas automatiskt i 365 dagar), eller tillåt https://anderssjoeberg75.github.io i ALLOWED_ORIGINS på RoburformaAI-servern.'

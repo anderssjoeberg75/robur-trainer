@@ -153,7 +153,10 @@ export class RoburAuthService {
   } = {}) {
     this.origin = String(origin || DEFAULT_ORIGIN).replace(/\/+$/, '');
     this.sessionCookie = sanitizeSessionCookie(sessionCookie);
-    this.fetchFn = fetchFn;
+    this.fetchFn =
+      fetchFn === globalThis.fetch && typeof globalThis.fetch === 'function'
+        ? (...args) => globalThis.fetch(...args)
+        : fetchFn;
   }
 
   _headers(extra = {}) {

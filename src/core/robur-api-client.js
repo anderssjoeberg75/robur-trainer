@@ -125,7 +125,10 @@ export class RoburFormaClient {
     this.sessionCookie = sanitizeSessionCookie(sessionCookie);
     this.baseUrl = String(baseUrl || DEFAULT_BASE_URL).replace(/\/+$/, '');
     this.origin = resolveOrigin(this.baseUrl);
-    this.fetchFn = fetchFn;
+    this.fetchFn =
+      fetchFn === globalThis.fetch && typeof globalThis.fetch === 'function'
+        ? (...args) => globalThis.fetch(...args)
+        : fetchFn;
   }
 
   setApiKey(rawKey) {
@@ -160,7 +163,8 @@ export class RoburFormaClient {
   async _fetchUrl(url, { method = 'GET', body, timeoutMs = 30_000, headersExtra = {} } = {}) {
     let res;
     try {
-      res = await this.fetchFn(url, {
+      const fn = this.fetchFn;
+      res = await fn(url, {
         method,
         headers: this._headers(headersExtra),
         body: body ? JSON.stringify(body) : undefined,
