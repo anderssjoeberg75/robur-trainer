@@ -204,7 +204,9 @@ describe('Renderer in a real browser', () => {
   it('#77: simulator mode wins over a connected trainer and is never uploaded', async () => {
     await open({ strava: STRAVA });
     await connectTrainer();
+    await page.click('#btn-open-settings');
     await page.click('#btn-toggle-sim');
+    await page.click('#btn-close-settings');
     await page.evaluate(() => (window.__writes = []));
     await startRide();
     expect(await page.evaluate(() => window.__writes)).toEqual([]);
@@ -364,16 +366,18 @@ describe('Renderer in a real browser', () => {
     expect(await page.evaluate(() => document.activeElement?.className)).toContain('card-title');
   });
 
-  it('keeps RoburformaAI and Strava logins inside the Profile modal and off the main page', async () => {
+  it('keeps RoburformaAI, Strava, and Simulator controls inside the Profile modal and off the main page', async () => {
     await open();
     expect(await page.locator('#btn-hdr-robur-login').count()).toBe(0);
     expect(await page.locator('#btn-hdr-strava-login').count()).toBe(0);
     expect(await page.locator('#btn-banner-login').count()).toBe(0);
+    expect(await page.locator('.top-header #btn-toggle-sim').count()).toBe(0);
 
     await page.click('#btn-open-settings');
     await page.waitForSelector('#modal-settings', { state: 'visible' });
     await page.waitForSelector('#btn-open-robur-from-profile', { state: 'visible' });
     await page.waitForSelector('#btn-connect-strava-oauth', { state: 'visible' });
+    await page.waitForSelector('#modal-settings #btn-toggle-sim', { state: 'visible' });
     await page.click('#btn-open-robur-from-profile');
     await page.waitForSelector('#modal-robur-login', { state: 'visible' });
   });

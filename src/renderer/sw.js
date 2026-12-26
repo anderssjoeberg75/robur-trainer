@@ -1,4 +1,4 @@
-const CACHE_NAME = 'robur-indoor-cycling-shell-v1.6.3';
+const CACHE_NAME = 'robur-indoor-cycling-shell-v1.6.4';
 
 const APP_SHELL_ASSETS = [
   './',

@@ -40,11 +40,6 @@
         <span id="lbl-hr">❤️ Anslut Puls</span>
       </button>
 
-      <button id="btn-toggle-sim" class="sensor-pill sim-pill" type="button" title="Provkör utan trainer med inbyggd simulator">
-        <span id="dot-sim" class="status-dot offline"></span>
-        <span id="lbl-sim">Simulator: AV</span>
-      </button>
-
       <button id="btn-install-pwa" class="btn btn-primary btn-sm hidden" type="button" title="Installera RoburIndoorCycling som en riktig skrivbordsapp utan Smart App Control-varning">
         📲 Installera app
       </button>
@@ -554,6 +549,21 @@
         <div class="section-inline-actions">
           <button id="btn-connect-strava-oauth" class="btn btn-strava btn-sm" type="button">🧡 Logga in på Strava</button>
           <button id="btn-disconnect-strava" class="btn btn-danger btn-sm hidden" type="button">Logga ut från Strava</button>
+        </div>
+      </div>
+
+      <div class="settings-section">
+        <div class="dest-header">
+          <h4>🎮 Testläge (Simulator)</h4>
+        </div>
+        <p class="muted-xs">
+          Provkör pass i cockpiten utan ansluten Wahoo KICKR eller pulsmätare. Simulatorpass skickas aldrig till RoburformaAI eller Strava.
+        </p>
+        <div class="section-inline-actions">
+          <button id="btn-toggle-sim" class="sensor-pill sim-pill" type="button" title="Provkör utan trainer med inbyggd simulator">
+            <span id="dot-sim" class="status-dot offline"></span>
+            <span id="lbl-sim">Simulator: AV</span>
+          </button>
         </div>
       </div>
     </div>
