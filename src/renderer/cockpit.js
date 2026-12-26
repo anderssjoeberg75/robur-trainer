@@ -19,6 +19,10 @@ import { switchView } from './views.js';
 
 /* ---------- Live Cockpit ---------- */
 export function loadWorkoutIntoCockpit(workout, initialMode = 'erg', { confirmIfActive = true } = {}) {
+  if (state.isFinishing) {
+    showToast('Passet sparas, vänta ett ögonblick.');
+    return false;
+  }
   if (confirmIfActive && hasActiveUnfinishedRide()) {
     const ok = window.confirm(
       'Du har ett pågående pass med inspelad data som inte är sparat ännu. Vill du avbryta det pågående passet och byta pass?'
@@ -121,6 +125,7 @@ export function pauseCurrentSession(toastMessage = '') {
 }
 
 export function startOrPauseSession() {
+  if (state.isFinishing) return;
   if (!state.engine) {
     loadWorkoutIntoCockpit(state.selectedWorkout || BUILT_IN_WORKOUTS[0], 'erg', {
       confirmIfActive: false,

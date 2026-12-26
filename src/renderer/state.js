@@ -43,6 +43,8 @@ export const state = {
   lastTickWallMs: 0,
   ticksSinceCheckpoint: 0,
   isFinishing: false,
+  bleCancelledByUser: false,
+  lastDetailTriggerEl: null,
   simulatorAutoEnabled: false, // Turned on by the app because no trainer was connected
   simulator: new TrainerSimulator({ ftpWatts: 200 }),
   ble: null,

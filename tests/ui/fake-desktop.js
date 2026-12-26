@@ -14,7 +14,10 @@ export function installFakeDesktop(cfg) {
   };
   const api = {
     loadSettings: () => settings,
-    saveSettings: (p) => Object.assign(settings, p),
+    saveSettings: (p) => {
+      if (cfg.saveSettingsError) throw new Error(cfg.saveSettingsError);
+      return Object.assign(settings, p);
+    },
     getStravaStatus: () => window.__strava,
     listCustomWorkouts: () => {
       if (cfg.customWorkoutsError) throw new Error(cfg.customWorkoutsError);
@@ -27,9 +30,13 @@ export function installFakeDesktop(cfg) {
     appendHistory: (e) => void hist.unshift(e),
     saveCompletedRide: (r) => {
       if (cfg.saveRideError) throw new Error(cfg.saveRideError);
-      rides[r.id] = r;
+      rides[r.id] = structuredClone(r);
     },
-    getCompletedRide: (id) => rides[id] || null,
+    getCompletedRide: (id) => (rides[id] ? structuredClone(rides[id]) : null),
+    saveRideCheckpoint: async () => {
+      if (cfg.checkpointMs) await wait(cfg.checkpointMs);
+    },
+    clearRideCheckpoint: () => {},
     updateRideUploads: (id, up) => {
       const h = hist.find((x) => x.id === id);
       if (h) h.uploads = { ...h.uploads, ...up };
@@ -37,7 +44,18 @@ export function installFakeDesktop(cfg) {
     deleteRide: (id) => void hist.splice(hist.findIndex((x) => x.id === id), 1),
     loadRideCheckpoint: () => cfg.checkpoint || null,
     importZwoFile: () => cfg.zwo,
-    loginRobur: () => ({ status: 'mfa_required', mfaChallengeId: 'c1' }),
+    loginRobur: ({ email } = {}) => {
+      if (cfg.roburDirectLogin) {
+        Object.assign(settings, { loggedIn: true, email: email || 'user@example.com' });
+        return { status: 'authenticated', email: settings.email, autoUpload: true };
+      }
+      return { status: 'mfa_required', mfaChallengeId: 'c1' };
+    },
+    logoutRobur: () => {
+      if (cfg.logoutError) throw new Error(cfg.logoutError);
+      Object.assign(settings, { loggedIn: false, email: '' });
+      return { loggedIn: false };
+    },
     verifyRoburMfa: () => {
       throw new Error('Koden har gått ut');
     },
@@ -56,8 +74,10 @@ export function installFakeDesktop(cfg) {
     },
     uploadCompletedWorkout: async () => {
       await wait(cfg.uploadMs || 0);
+      if (cfg.roburUploadError) throw new Error(cfg.roburUploadError);
       return { activity_id: 1 };
     },
+    cancelBleSelection: () => {},
     onBleDevicesUpdated: () => {},
     onRoburSessionExpired: () => {},
   };
@@ -86,7 +106,14 @@ export function installFakeDesktop(cfg) {
       return { getPrimaryService: async () => service };
     },
   };
-  Object.defineProperty(navigator, 'bluetooth', { value: { requestDevice: async () => device } });
+  Object.defineProperty(navigator, 'bluetooth', {
+    value: {
+      requestDevice: async () => {
+        if (cfg.bleRejectCancel) throw new Error('User cancelled the requestDevice() chooser.');
+        return device;
+      },
+    },
+  });
   setInterval(() => {
     if (!device.gatt.connected) return;
     const v = new DataView(new ArrayBuffer(4));

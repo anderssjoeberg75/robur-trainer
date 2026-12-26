@@ -7,7 +7,8 @@ export const WINDOWS_APP_ID = 'app.roburformaai.roburindoorcycling';
 export function configureWindowsDesktopIdentity(
   electronApp,
   getMainWindow,
-  platform = process.platform
+  platform = process.platform,
+  openMainWindow = null
 ) {
   if (platform === 'win32' && typeof electronApp.setAppUserModelId === 'function') {
     electronApp.setAppUserModelId(WINDOWS_APP_ID);
@@ -21,9 +22,14 @@ export function configureWindowsDesktopIdentity(
 
   electronApp.on('second-instance', () => {
     const win = typeof getMainWindow === 'function' ? getMainWindow() : null;
-    if (win) {
+    const alive = Boolean(
+      win && (typeof win.isDestroyed !== 'function' || !win.isDestroyed())
+    );
+    if (alive) {
       if (win.isMinimized()) win.restore();
       win.focus();
+    } else if (typeof openMainWindow === 'function') {
+      openMainWindow();
     }
   });
 

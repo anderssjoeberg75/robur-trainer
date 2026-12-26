@@ -67,8 +67,11 @@ export function isCyclingOrEnduranceSession(item) {
     return true;
   }
 
-  // 5. The kind is a training type ('tempo', 'interval'), so the title decides the sport (#70)
+  // 5. The kind is a training type ('tempo', 'interval'), so the title decides the sport (#70, #99)
   if (/cykel|cycl|bike|trainer|zwift/.test(title)) return true;
+  if (/löp|\brun|simn|simpass|\bswim|rodd|styrk|strength|gym|yoga|pilates|promenad|vandr/.test(title)) {
+    return false;
+  }
   return /cardio|endurance|kondition|vo2|threshold/.test(`${kind} ${title}`);
 }
 
@@ -347,9 +350,9 @@ export class RoburFormaClient {
       },
       providedFields: {
         ftpWatts: Boolean(profileFtp || thresholdFtp),
-        weightKg: Boolean(meData?.profile?.weight_kg),
-        maxHr: Boolean(meData?.profile?.max_hr),
-        restingHr: Boolean(meData?.profile?.resting_hr),
+        weightKg: Boolean(meData?.profile?.weight_kg || meData?.weight_kg),
+        maxHr: Boolean(meData?.profile?.max_hr || meData?.max_hr),
+        restingHr: Boolean(meData?.profile?.resting_hr || meData?.resting_hr),
         hrZones: hasRemoteHrZones,
       },
       hrZones,
@@ -558,7 +561,8 @@ export class RoburFormaClient {
       );
     }
 
-    return res.json();
+    // Passet är redan sparat här; ett tomt svar får inte räknas som fel (#107)
+    return (await res.json().catch(() => null)) || {};
   }
 }
 

@@ -1,6 +1,6 @@
 {
   "name": "robur-indoor-cycling",
-  "version": "1.6.0",
+  "version": "1.6.1",
   "description": "Fristående Windows- & PWA-app för Wahoo KICKR, Bluetooth-puls, Strava och RoburformaAI",
   "author": "Anders Sjöberg",
   "license": "MIT",

@@ -49,6 +49,10 @@ export class BleHardwareManager {
     this._cmdSeq = 0;
     this._regaining = false;
     this._controlDeniedWarned = false;
+    this._rejectedCommands = 0;
+    this._warnedRejectedOps = new Set();
+    this.riderWeightKg = 78;
+    this._hasDeviceSpeed = false;
     this._prevCrankSample = null;
     this._lastCrankAdvanceMs = 0;
     this._lastTelemetryMs = 0;
@@ -85,6 +89,16 @@ export class BleHardwareManager {
     return this._lastHrMs;
   }
 
+  _warnRejected(opCode) {
+    if (this._warnedRejectedOps.has(opCode)) return;
+    this._warnedRejectedOps.add(opCode);
+    const label =
+      opCode === 0x05
+        ? 'Trainern stöder inte effektstyrning (ERG).'
+        : 'Trainern stöder inte motståndsstyrning.';
+    this.onControlWarning(label);
+  }
+
   _emitStatus() {
     const trainerConnected = Boolean(this.trainerDevice?.gatt?.connected && this.trainerProtocol);
     const hrConnected = Boolean(this.hrDevice?.gatt?.connected);
@@ -119,6 +133,9 @@ export class BleHardwareManager {
     if (this.trainerDevice !== device) return null;
     this._controlDeniedWarned = false;
     this._regaining = false;
+    this._rejectedCommands = 0;
+    this._warnedRejectedOps = new Set();
+    this._hasDeviceSpeed = false;
 
     this._controlGen += 1;
     this._lastSentErgWatts = null;
@@ -142,10 +159,14 @@ export class BleHardwareManager {
         const parsed = parseIndoorBikeData(evt.target.value);
         if (parsed.powerWatts != null) this.liveTelemetry.powerWatts = parsed.powerWatts;
         if (parsed.cadenceRpm != null) this.liveTelemetry.cadenceRpm = Math.round(parsed.cadenceRpm);
-        this.liveTelemetry.speedKmh =
-          parsed.speedKmh != null && parsed.speedKmh > 0
-            ? Number(parsed.speedKmh.toFixed(1))
-            : Number(estimateSpeedKmhFromWatts(this.liveTelemetry.powerWatts).toFixed(1));
+        if (parsed.speedKmh != null && parsed.speedKmh > 0) {
+          this._hasDeviceSpeed = true;
+          this.liveTelemetry.speedKmh = Number(parsed.speedKmh.toFixed(1));
+        } else if (parsed.speedKmh != null || !this._hasDeviceSpeed) {
+          this.liveTelemetry.speedKmh = Number(
+            estimateSpeedKmhFromWatts(this.liveTelemetry.powerWatts, this.riderWeightKg).toFixed(1)
+          );
+        }
         if (parsed.heartRateBpm && !this.hrDevice?.gatt?.connected) {
           this.liveTelemetry.heartRateBpm = parsed.heartRateBpm;
           this._lastHrMs = nowMs;
@@ -168,6 +189,21 @@ export class BleHardwareManager {
                 : ArrayBuffer.isView(v)
                   ? new Uint8Array(v.buffer, v.byteOffset, v.byteLength)
                   : new Uint8Array(0);
+            if (bytes.length >= 3 && bytes[0] === 0x80 && [0x05, 0x11].includes(bytes[1])) {
+              if (bytes[2] === 0x01) {
+                this._rejectedCommands = 0;
+              } else if (bytes[2] >= 0x02 && bytes[2] <= 0x04) {
+                this._rejectedCommands += 1;
+                if (bytes[2] === 0x04) {
+                  this._lastSentErgWatts = null; // temporary failure: retry next tick (#103)
+                  this._lastSentResistancePct = null;
+                }
+                if (this._rejectedCommands === 3 || bytes[2] === 0x02) {
+                  this._warnRejected(bytes[1]);
+                }
+                return;
+              }
+            }
             if (bytes.length >= 3 && bytes[0] === 0x80 && bytes[2] === 0x05) {
               this._controlGen += 1;
               this._lastSentErgWatts = null;
@@ -233,7 +269,7 @@ export class BleHardwareManager {
               if (!this._lastCrankAdvanceMs) this._lastCrankAdvanceMs = nowMs;
             }
             this.liveTelemetry.speedKmh = Number(
-              estimateSpeedKmhFromWatts(parsed.powerWatts).toFixed(1)
+              estimateSpeedKmhFromWatts(parsed.powerWatts, this.riderWeightKg).toFixed(1)
             );
             this.onTelemetry({ ...this.liveTelemetry });
           });
