@@ -149,8 +149,15 @@ function extractXmlText(xml, tagName) {
   const open = new RegExp(`<${tagName}(?:\\s[^<>]*)?>`, 'i').exec(xml);
   if (!open || open[0].endsWith('/>')) return '';
   const start = open.index + open[0].length;
-  const end = xml.toLowerCase().indexOf(`</${tagName.toLowerCase()}>`, start);
-  return end === -1 ? '' : xml.slice(start, end).trim();
+  const rest = xml.slice(start);
+  const close = rest.search(new RegExp(`</${tagName}>`, 'i'));
+  return close === -1 ? '' : rest.slice(0, close).trim();
+}
+
+function extractXmlLabel(xml, tagName) {
+  const raw = extractXmlText(xml, tagName);
+  const cdata = /^<!\[CDATA\[([\s\S]*?)\]\]>$/.exec(raw);
+  return cdata ? cdata[1].trim() : decodeXmlEntities(raw);
 }
 
 export function finalizeWorkout({
@@ -348,17 +355,23 @@ export function parseZwoWorkout(xmlString, { id, source = 'zwo' } = {}) {
   }
   // 1. Strip XML comments in linear O(n) time (#26, #55)
   const xml = stripXmlComments(xmlString);
-  const title = decodeXmlEntities(extractXmlText(xml, 'name')) || 'Importerat ZWO-pass';
-  const description = decodeXmlEntities(extractXmlText(xml, 'description')) || '';
+  const title = extractXmlLabel(xml, 'name') || 'Importerat ZWO-pass';
+  const description = extractXmlLabel(xml, 'description') || '';
   const workoutBody = extractXmlText(xml, 'workout');
 
   if (!workoutBody) {
     throw new Error('Filen innehåller inget giltigt träningspass.');
   }
+  if (extractXmlText(xml, 'durationType').toLowerCase() === 'distance') {
+    throw new Error('Passet är angivet i meter, inte tid, och kan inte köras på trainern.');
+  }
 
   const warnings = [];
-  // Match start/self-closing tags in linear O(n) time without backtracking (#55)
-  const startTagRegex = /<([A-Za-z][A-Za-z0-9_:-]*)([^<>]*)>/g;
+  if (extractXmlText(xml, 'sportType').toLowerCase() === 'run') {
+    warnings.push('Filen är ett löppass. Effekten är räknad mot din FTP på cykel.');
+  }
+  // Match start/self-closing tags in linear O(n) time without backtracking (#55, #92)
+  const startTagRegex = /<([A-Za-z][A-Za-z0-9_:-]*)(?![A-Za-z0-9_:-])([^<>]*)>/g;
   const rawBlocks = [];
   let m;
 
@@ -527,6 +540,10 @@ function parseDurationMinutes(rawVal, fallback = 60) {
   }
   const str = String(rawVal ?? '').trim();
   if (!str) return fallback;
+  const hms = /^(\d{1,2}):([0-5]\d):([0-5]\d)$/.exec(str); // "1:30:00"
+  if (hms) return Number(hms[1]) * 60 + Number(hms[2]) + Number(hms[3]) / 60 || fallback;
+  const secs = /^(\d+)\s*(?:s|sek|sekunder|sec)$/i.exec(str); // "5400 s"
+  if (secs) return Number(secs[1]) / 60 || fallback;
   const clock = /^(\d{1,2}):([0-5]\d)$/.exec(str); // "1:30" = 1 h 30 min
   if (clock) return Number(clock[1]) * 60 + Number(clock[2]) || fallback;
   const hours =
@@ -541,13 +558,20 @@ function parseDurationMinutes(rawVal, fallback = 60) {
   return val;
 }
 
+const REST_WORDS =
+  /(?<![a-zåäö])(?:vila|återhämtning|rest|recovery|lätt|lugnt?|uppvärm|warm|nedvarv|cool)/i;
+
 function extractPowerPctFromClause(clause, ftp) {
   const pctGlobalRe = /(\d{2,3})(?:\s*[-–]\s*(\d{2,3}))?\s*%/g;
   let m;
   while ((m = pctGlobalRe.exec(clause)) !== null) {
     const after = clause.slice(m.index + m[0].length);
-    // Skip heart rate percentages like "90-95% av maxpuls", "90% HRmax", "85% puls" (#48)
-    if (/^\s*(?:av\s+)?(?:max\s*puls|puls\b|hr(?:max)?\b|mhr\b)/i.test(after)) {
+    // Skip heart rate percentages like "90-95% av maxpuls", "90% av max", "90% HRmax", "85% puls" (#48, #95)
+    if (
+      /^\s*(?:av\s+)?(?:max\s*puls|max\b(?!\s*(?:effekt|watt|power))|puls\b|hr(?:max)?\b|mhr\b)/i.test(
+        after
+      )
+    ) {
       continue;
     }
     const lo = Number(m[1]);
@@ -564,9 +588,9 @@ function extractPowerPctFromClause(clause, ftp) {
 
 function extractIntervalWorkPct(sourceText, matchIndex, matchLen, combinedText, ftp) {
   const afterInterval = sourceText.slice(matchIndex + matchLen);
-  // 1. Immediate interval segment right after NxM up to comma/period or rest/warmup keyword (#48)
+  // 1. Immediate interval segment right after NxM up to comma/period or rest/warmup keyword (#48, #94)
   const immediateStop = afterInterval.search(
-    /[,.;\n]|\b(?:vila|återhämtning|rest|recovery|uppvärm|warm|nedvarv|cool)\b/i
+    /[,.;\n]|(?<![a-zåäö])(?:vila|återhämtning|rest|recovery|uppvärm|warm|nedvarv|cool)/i
   );
   const immediateClause =
     immediateStop === -1 ? afterInterval : afterInterval.slice(0, immediateStop);
@@ -576,7 +600,7 @@ function extractIntervalWorkPct(sourceText, matchIndex, matchLen, combinedText, 
   // 2. Explicit work clause anywhere after NxM (e.g. "6x3 min, vila 2 min på 50%, arbete 115%")
   const clauses = afterInterval.split(/[,.;\n]+/);
   for (const cl of clauses) {
-    if (/\b(?:vila|återhämtning|rest|recovery|uppvärm|warm|nedvarv|cool)\b/i.test(cl)) {
+    if (REST_WORDS.test(cl)) {
       continue;
     }
     if (/\b(?:arbete|intervall(?:er)?|work|on|ftp)\b/i.test(cl)) {
@@ -585,7 +609,11 @@ function extractIntervalWorkPct(sourceText, matchIndex, matchLen, combinedText, 
     }
   }
 
-  return inferPctFromTextOrZone(combinedText);
+  const workText = combinedText
+    .split(/[,.;\n]+|(?<![a-zåäö])med(?![a-zåäö])/i)
+    .map((c) => c.split(REST_WORDS)[0])
+    .join(' ');
+  return Math.max(0.75, inferPctFromTextOrZone(workText));
 }
 
 function buildSafeSteadyBlocks(totalSec, combinedText, warnings, customWarning = '') {
@@ -738,7 +766,7 @@ export function normalizeRoburPlannedWorkout(planItem, fallbackFtp = 200) {
       'i'
     );
     const restRe = new RegExp(
-      `(?:${num}\\s*${unit}\\s*(?:vila|återhämtning|lugn(?:t)?|rest|recovery|easy))` +
+      `(?:${num}\\s*${unit}\\s*(?:vila|återhämtning|lugnt?(?!\\s+(?:uppvärm|nedvarv))|rest|recovery|easy))` +
         `|(?:(?:vila|återhämtning|rest|recovery)\\D{0,10}${num}\\s*${unit})` +
         `|(?:\\bmed\\s+${num}\\s*${unit})`,
       'i'
@@ -760,8 +788,109 @@ export function normalizeRoburPlannedWorkout(planItem, fallbackFtp = 200) {
         : onMinLo;
       const onSec = Math.max(10, Math.round(((onMinLo + onMinHi) / 2) * secPerUnit(intervalMatch[4])));
 
-      // #48: Reject impossible intervals whose work time alone exceeds planned duration
-      if (repeat * onSec > totalSec) {
+      // #95: Detect outer sets prefix like "3x13x30s", "3 set av 10x30 s", "3x(10x30 s)"
+      const beforeInterval = matchSource.slice(0, intervalMatch.index);
+      const setPrefixMatch = /(\d+)\s*(?:[x×]\s*\(?|set\s*(?:av|om|à)?\s*)$/i.exec(beforeInterval);
+      const sets = setPrefixMatch ? assertValidRepeat(setPrefixMatch[1]) : 1;
+
+      const afterInterval = matchSource.slice(intervalMatch.index + intervalMatch[0].length);
+      if (intervalRe.test(afterInterval)) {
+        warnings.push('Passet har fler intervalldelar som inte kunde läsas.');
+      }
+
+      // #95: Detect short/short like "3x10 min 30/15 @ 120%"
+      const immediateStop = afterInterval.search(
+        /[,.;\n]|(?<![a-zåäö])(?:vila|återhämtning|rest|recovery|uppvärm|warm|nedvarv|cool)/i
+      );
+      const immediateClause =
+        immediateStop === -1 ? afterInterval : afterInterval.slice(0, immediateStop);
+      const shortShortMatch = onSec >= 120 ? /\b(\d{2})\/(\d{2})\b/.exec(immediateClause) : null;
+
+      const pct = extractIntervalWorkPct(
+        matchSource,
+        intervalMatch.index,
+        intervalMatch[0].length,
+        combinedText,
+        fallbackFtp
+      );
+
+      if (shortShortMatch) {
+        const microOn = Math.max(10, Number(shortShortMatch[1]));
+        const microOff = Math.max(5, Number(shortShortMatch[2]));
+        const repsPerBlock = Math.max(1, Math.floor(onSec / (microOn + microOff)));
+        const blockRestSec = 180;
+        const totalWorkReps = repeat * repsPerBlock;
+        const setTotalSec =
+          repeat * (repsPerBlock * microOn + Math.max(0, repsPerBlock - 1) * microOff) +
+          Math.max(0, repeat - 1) * blockRestSec;
+
+        if (totalWorkReps > MAX_REPEATS * 2 || setTotalSec + 120 > maxTotalSec) {
+          rawBlocks.push(
+            ...buildSafeSteadyBlocks(
+              totalSec,
+              combinedText,
+              warnings,
+              'Intervallsetet rymdes inte inom passets planerade längd – skapades som säker Zon 2-distans.'
+            )
+          );
+        } else {
+          const budgetForWarmCool = Math.min(
+            maxTotalSec - setTotalSec,
+            Math.max(240, totalSec - setTotalSec)
+          );
+          const warmSec = Math.max(60, Math.round(budgetForWarmCool * 0.6));
+          const coolSec = Math.max(60, budgetForWarmCool - warmSec);
+          rawBlocks.push({
+            type: 'warmup',
+            label: 'Uppvärmning',
+            durationSec: warmSec,
+            powerStartPct: 0.48,
+            powerEndPct: 0.74,
+            isRamp: true,
+          });
+          for (let sIdx = 1; sIdx <= repeat; sIdx++) {
+            for (let r = 1; r <= repsPerBlock; r++) {
+              rawBlocks.push({
+                type: 'interval_on',
+                label: `Set ${sIdx} • ${microOn}/${microOff} (${r}/${repsPerBlock})`,
+                durationSec: microOn,
+                powerStartPct: pct,
+                powerEndPct: pct,
+                groupTag: `${repeat}x`,
+              });
+              if (r < repsPerBlock) {
+                rawBlocks.push({
+                  type: 'interval_off',
+                  label: `Kort vila ${r}/${repsPerBlock - 1}`,
+                  durationSec: microOff,
+                  powerStartPct: 0.52,
+                  powerEndPct: 0.52,
+                  groupTag: `${repeat}x`,
+                });
+              }
+            }
+            if (sIdx < repeat) {
+              rawBlocks.push({
+                type: 'interval_off',
+                label: `Setvila ${sIdx}/${repeat - 1}`,
+                durationSec: blockRestSec,
+                powerStartPct: 0.52,
+                powerEndPct: 0.52,
+                groupTag: `${repeat}x`,
+              });
+            }
+          }
+          rawBlocks.push({
+            type: 'cooldown',
+            label: 'Nedvarvning',
+            durationSec: coolSec,
+            powerStartPct: 0.65,
+            powerEndPct: 0.45,
+            isRamp: true,
+          });
+        }
+      } else if (sets * repeat * onSec > totalSec || sets * repeat > MAX_REPEATS) {
+        // #48: Reject impossible intervals whose work time alone exceeds planned duration
         rawBlocks.push(
           ...buildSafeSteadyBlocks(
             totalSec,
@@ -771,36 +900,32 @@ export function normalizeRoburPlannedWorkout(planItem, fallbackFtp = 200) {
           )
         );
       } else {
-        const pct = extractIntervalWorkPct(
-          matchSource,
-          intervalMatch.index,
-          intervalMatch[0].length,
-          combinedText,
-          fallbackFtp
-        );
-
         const defaultOffSec = Math.max(30, Math.min(300, Math.round(onSec * 0.5)));
-        const restMatch = restRe.exec(matchSource.slice(intervalMatch.index)) || restRe.exec(combinedText);
+        const restMatch = restRe.exec(afterInterval);
         const restIdx = restMatch ? [1, 3, 5].find((i) => restMatch[i]) : null;
         const parsedRestSec = restIdx
           ? Number(restMatch[restIdx].replace(',', '.')) * secPerUnit(restMatch[restIdx + 1])
           : 0;
         let offSec = parsedRestSec ? Math.round(parsedRestSec) : defaultOffSec;
 
-        if (
-          offSec > 2 * onSec ||
-          repeat * onSec + (repeat - 1) * offSec + 240 > maxTotalSec
-        ) {
+        const setRestSec = sets > 1 ? 180 : 0;
+        const calcSetTotal = (o) =>
+          sets * (repeat * onSec + Math.max(0, repeat - 1) * o) + Math.max(0, sets - 1) * setRestSec;
+
+        if (offSec > 2 * onSec || calcSetTotal(offSec) + 240 > maxTotalSec) {
           offSec = defaultOffSec;
         }
-        if (repeat * onSec + (repeat - 1) * offSec + 240 > maxTotalSec && repeat > 1) {
+        if (calcSetTotal(offSec) + 240 > maxTotalSec && repeat > 1) {
           offSec = Math.max(
             15,
-            Math.floor((maxTotalSec - 240 - repeat * onSec) / (repeat - 1))
+            Math.floor(
+              (maxTotalSec - 240 - sets * repeat * onSec - Math.max(0, sets - 1) * setRestSec) /
+                (sets * (repeat - 1))
+            )
           );
         }
 
-        const setTotalSec = repeat * onSec + (repeat - 1) * offSec;
+        const setTotalSec = calcSetTotal(offSec);
         if (setTotalSec + 120 > maxTotalSec) {
           rawBlocks.push(
             ...buildSafeSteadyBlocks(
@@ -826,20 +951,32 @@ export function normalizeRoburPlannedWorkout(planItem, fallbackFtp = 200) {
             powerEndPct: 0.74,
             isRamp: true,
           });
-          for (let r = 1; r <= repeat; r++) {
-            rawBlocks.push({
-              type: 'interval_on',
-              label: `Intervall ${r}/${repeat}`,
-              durationSec: onSec,
-              powerStartPct: pct,
-              powerEndPct: pct,
-              groupTag: `${repeat}x`,
-            });
-            if (r < repeat) {
+          for (let sIdx = 1; sIdx <= sets; sIdx++) {
+            for (let r = 1; r <= repeat; r++) {
+              rawBlocks.push({
+                type: 'interval_on',
+                label: sets > 1 ? `Set ${sIdx}/${sets} • Intervall ${r}/${repeat}` : `Intervall ${r}/${repeat}`,
+                durationSec: onSec,
+                powerStartPct: pct,
+                powerEndPct: pct,
+                groupTag: `${repeat}x`,
+              });
+              if (r < repeat) {
+                rawBlocks.push({
+                  type: 'interval_off',
+                  label: `Återhämtning ${r}/${repeat - 1}`,
+                  durationSec: offSec,
+                  powerStartPct: 0.52,
+                  powerEndPct: 0.52,
+                  groupTag: `${repeat}x`,
+                });
+              }
+            }
+            if (sIdx < sets) {
               rawBlocks.push({
                 type: 'interval_off',
-                label: `Återhämtning ${r}/${repeat - 1}`,
-                durationSec: offSec,
+                label: `Setvila ${sIdx}/${sets - 1}`,
+                durationSec: setRestSec,
                 powerStartPct: 0.52,
                 powerEndPct: 0.52,
                 groupTag: `${repeat}x`,

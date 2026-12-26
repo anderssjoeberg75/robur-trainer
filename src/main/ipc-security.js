@@ -70,6 +70,7 @@ export function assertMaxFileBytes(sizeBytes, maxBytes = 1_048_576) {
 }
 
 function clampNum(val, min, max, fallback) {
+  if (val === null || val === '' || val === undefined) return fallback;
   const n = Number(val);
   if (!Number.isFinite(n)) return fallback;
   return Math.min(max, Math.max(min, n));

@@ -68,7 +68,14 @@ let activeUploads = 0;
 let isClosingConfirmed = false;
 let powerBlockerId = null;
 
-const hasSingleInstanceLock = configureWindowsDesktopIdentity(app, () => mainWindow);
+const hasSingleInstanceLock = configureWindowsDesktopIdentity(
+  app,
+  () => mainWindow,
+  process.platform,
+  () => {
+    if (storage) createMainWindow();
+  }
+);
 
 function setPowerSaveActive(active) {
   if (active) {
@@ -120,6 +127,7 @@ function createMainWindow() {
     Menu.setApplicationMenu(null);
   }
 
+  isClosingConfirmed = false;
   const iconPath = path.join(__dirname, '..', 'renderer', 'icon.png');
   mainWindow = new BrowserWindow({
     width: 1380,
@@ -162,7 +170,7 @@ function createMainWindow() {
         deviceId: d.deviceId,
         deviceName: d.deviceName || `Okänd BLE-enhet (${String(d.deviceId || '').slice(0, 8)})`,
       }));
-      if (!mainWindow.isDestroyed()) {
+      if (mainWindow && !mainWindow.isDestroyed()) {
         mainWindow.webContents.send('ble:devices-updated', cleanDevices);
       }
     }
@@ -226,6 +234,10 @@ function createMainWindow() {
       isClosingConfirmed = true;
     }
     setPowerSaveActive(false);
+  });
+
+  mainWindow.on('closed', () => {
+    mainWindow = null;
   });
 
   // Load via APP_URL so path encoding (~, %, [, ]) matches IPC sender checks 1:1 (#52)
@@ -685,17 +697,23 @@ function registerIpcHandlers() {
     pendingMfaLoginContext = null;
     const prevEmail = storage.loadRoburSession().email || '';
     await roburAuth.logout();
-    storage.clearRoburSession();
-    if (prevEmail) {
-      storage.saveRoburSession({ email: prevEmail, sessionCookie: '' });
+    let diskErr = null;
+    try {
+      storage.clearRoburSession();
+      if (prevEmail) {
+        storage.saveRoburSession({ email: prevEmail, sessionCookie: '' });
+      }
+      // Explicitly pass apiKey: '' and customHrZones: null (#43, #47)
+      storage.saveSettings({ apiKey: '', customHrZones: null });
+    } catch (err) {
+      diskErr = err;
     }
-    // Explicitly pass apiKey: '' and customHrZones: null (#43, #47)
-    storage.saveSettings({ apiKey: '', customHrZones: null });
     try {
       await session.fromPartition(ROBUR_PARTITION).clearStorageData();
     } catch {
       // ignore
     }
+    if (diskErr) throw diskErr;
     return getPublicRoburAuthStatus();
   });
 
@@ -711,20 +729,31 @@ function registerIpcHandlers() {
         fallbackFtp: s.ftpWatts,
         fallbackProfile: s,
       });
-      storage.saveSettings(
-        sanitizeSettingsPatch(
-          {
-            ftpWatts: bundle.athlete.ftpWatts,
-            weightKg: bundle.athlete.weightKg,
-            maxHr: bundle.athlete.maxHr,
-            maxHrSource: bundle.athlete.maxHrSource,
-            restingHr: bundle.athlete.restingHr,
-            customHrZones: bundle.hasRemoteHrZones ? bundle.hrZones : null,
-          },
-          s
-        )
-      );
-      return bundle;
+      const p = bundle.providedFields || {};
+      const latestSettings = storage.loadSettings();
+      const syncPatch = {
+        ...(p.ftpWatts ? { ftpWatts: bundle.athlete.ftpWatts } : {}),
+        ...(p.weightKg ? { weightKg: bundle.athlete.weightKg } : {}),
+        ...(p.maxHr
+          ? { maxHr: bundle.athlete.maxHr, maxHrSource: 'remote' }
+          : latestSettings.maxHrSource === 'default' && bundle.athlete.maxHr
+            ? { maxHr: bundle.athlete.maxHr, maxHrSource: 'default' }
+            : {}),
+        ...(p.restingHr ? { restingHr: bundle.athlete.restingHr } : {}),
+        customHrZones: bundle.hasRemoteHrZones ? bundle.hrZones : null,
+      };
+      const saved = storage.saveSettings(sanitizeSettingsPatch(syncPatch, latestSettings));
+      return {
+        ...bundle,
+        athlete: {
+          ...bundle.athlete,
+          ftpWatts: saved.ftpWatts,
+          weightKg: saved.weightKg,
+          maxHr: saved.maxHr,
+          maxHrSource: saved.maxHrSource,
+          restingHr: saved.restingHr,
+        },
+      };
     } catch (primaryErr) {
       if (!rs.sessionCookie) throw primaryErr;
       roburAuth.sessionCookie = rs.sessionCookie;
@@ -797,18 +826,38 @@ function registerIpcHandlers() {
   handleTrusted('strava:login', async () => stravaSession.openInteractiveLogin());
 
   handleTrusted('strava:disconnect', async () => {
-    storage.clearStravaAuth();
-    return stravaSession.logout(async () => {
+    let diskErr = null;
+    try {
+      storage.clearStravaAuth();
+    } catch (err) {
+      diskErr = err;
+    }
+    const status = await stravaSession.logout(async () => {
       try {
         await session.fromPartition(STRAVA_PARTITION).clearStorageData();
       } catch {
         // ignore
       }
     });
+    if (diskErr) throw diskErr;
+    return status;
   });
 
   handleTrusted('strava:upload-tcx', async (_evt, payload) =>
-    trackUpload(() => stravaSession.uploadTcxActivity(payload))
+    trackUpload(async () => {
+      const res = await stravaSession.uploadTcxActivity(payload);
+      const rideId = payload?.rideId;
+      if (rideId && /^ride-\d+$/.test(String(rideId))) {
+        try {
+          storage.updateRideUploadStatus(String(rideId), {
+            strava: res?.pending ? 'pending' : 'sent',
+          });
+        } catch {
+          // ignore if ride history row is not present yet
+        }
+      }
+      return res;
+    })
   );
 
   /* ---------- Standalone Custom Workouts, Unlimited History & Per-Ride Payloads (#41) ---------- */

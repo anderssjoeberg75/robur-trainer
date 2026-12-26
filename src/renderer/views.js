@@ -42,13 +42,26 @@ export function closeRoburLoginModal() {
   resetRoburLoginForm();
 }
 
+export function closeWorkoutDetailModal() {
+  const modal = $('modal-workout-detail');
+  if (!modal || modal.classList.contains('hidden')) return;
+  modal.classList.add('hidden');
+  const trigger = state.lastDetailTriggerEl;
+  state.lastDetailTriggerEl = null;
+  if (trigger && typeof trigger.focus === 'function' && trigger.isConnected) {
+    trigger.focus();
+  }
+}
+
 export function closeAllModals() {
   closeRoburLoginModal();
-  ['modal-robur-login', 'modal-workout-detail', 'modal-settings', 'modal-builder'].forEach(
+  closeWorkoutDetailModal();
+  ['modal-robur-login', 'modal-settings', 'modal-builder'].forEach(
     (id) => $(id)?.classList.add('hidden')
   );
   if (!$('modal-ble-picker')?.classList.contains('hidden')) {
     $('modal-ble-picker').classList.add('hidden');
+    state.bleCancelledByUser = true;
     window.roburDesktop.cancelBleSelection();
   }
 }

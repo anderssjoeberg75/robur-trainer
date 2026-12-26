@@ -506,6 +506,23 @@ code {
 .card-title {
   font-weight: 800;
   font-size: 0.96rem;
+  color: inherit;
+}
+
+button.card-title {
+  background: none;
+  border: 0;
+  padding: 0;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+  color: var(--ink, #f8fafc);
+}
+
+button.card-title:focus-visible {
+  outline: 2px solid var(--accent, #38bdf8);
+  outline-offset: 2px;
+  border-radius: 4px;
 }
 
 .card-substats {

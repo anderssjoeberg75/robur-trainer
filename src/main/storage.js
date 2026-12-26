@@ -45,6 +45,57 @@ function renameWithRetry(srcPath, destPath, maxAttempts = 4) {
   throw lastErr;
 }
 
+function unlinkWithRetry(filePath, maxAttempts = 4) {
+  let lastErr = null;
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    try {
+      if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
+      return;
+    } catch (err) {
+      lastErr = err;
+      if (err?.code === 'ENOENT') return;
+      if (!TRANSIENT_FS_CODES.has(err?.code) || attempt === maxAttempts) {
+        throw err;
+      }
+      sleepSync(15 * attempt);
+    }
+  }
+  throw lastErr;
+}
+
+const isFiniteNum = (v) => typeof v === 'number' && Number.isFinite(v);
+
+export function isValidStoredWorkout(w) {
+  return Boolean(
+    w &&
+      typeof w === 'object' &&
+      typeof w.id === 'string' &&
+      w.id.trim().length > 0 &&
+      isFiniteNum(w.totalDurationSec) &&
+      Array.isArray(w.blocks) &&
+      w.blocks.length > 0 &&
+      w.blocks.length <= 1000 &&
+      w.blocks.every(
+        (b) =>
+          b &&
+          typeof b === 'object' &&
+          isFiniteNum(b.durationSec) &&
+          isFiniteNum(b.startSec) &&
+          isFiniteNum(b.endSec) &&
+          (b.freeRide ||
+            (isFiniteNum(b.powerStartPct) &&
+              isFiniteNum(b.powerEndPct) &&
+              b.powerStartPct <= 2.5 &&
+              b.powerEndPct <= 2.5))
+      )
+  );
+}
+
+function legacyRideId(data) {
+  const startMs = Date.parse(data?.startedAtIso);
+  return data?.rideId || `ride-${Number.isFinite(startMs) ? startMs : 0}`;
+}
+
 function writeJsonAtomic(filePath, data) {
   const tmpPath = `${filePath}.tmp-${process.pid}-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`;
   try {
@@ -363,9 +414,7 @@ export class AppStorage {
   }
 
   clearRoburSession() {
-    if (fs.existsSync(this.roburSessionPath)) {
-      fs.unlinkSync(this.roburSessionPath);
-    }
+    unlinkWithRetry(this.roburSessionPath);
   }
 
   /* ---------- Strava Encrypted & Web Session Storage ---------- */
@@ -419,9 +468,7 @@ export class AppStorage {
   }
 
   clearStravaAuth() {
-    if (fs.existsSync(this.stravaPath)) {
-      fs.unlinkSync(this.stravaPath);
-    }
+    unlinkWithRetry(this.stravaPath);
   }
 
   /* ---------- Standalone Custom & Imported ZWO Workouts ---------- */
@@ -430,7 +477,24 @@ export class AppStorage {
     if (corrupted) {
       this.warnings.push('Filen med egna pass (custom-workouts.json) var skadad och säkerhetskopierades.');
     }
-    return Array.isArray(list) ? list : [];
+    if (!Array.isArray(list)) return [];
+    const valid = list.filter(isValidStoredWorkout);
+    if (valid.length < list.length) {
+      try {
+        if (fs.existsSync(this.customWorkoutsPath)) {
+          fs.copyFileSync(
+            this.customWorkoutsPath,
+            `${this.customWorkoutsPath}.corrupt-${Date.now()}`
+          );
+        }
+      } catch {
+        // ignore backup copy failure
+      }
+      this.warnings.push(
+        'Ett eller flera egna pass hade ogiltigt format och hoppades över (en säkerhetskopia sparades).'
+      );
+    }
+    return valid;
   }
 
   saveCustomWorkout(workout) {
@@ -446,16 +510,31 @@ export class AppStorage {
     return list;
   }
 
-  /* ---------- Local Ride History & Full Per-Ride Payloads (#40, #41) ---------- */
+  /* ---------- Local Ride History & Full Per-Ride Payloads (#40, #41, #109) ---------- */
   loadRideHistory() {
-    const { data: list, corrupted } = readJsonSafe(this.historyPath, []);
+    const { data: list, corrupted } = readJsonSafe(this.historyPath, null);
     if (corrupted) {
       this.warnings.push(
         'Passhistoriken (ride-history.json) var skadad och säkerhetskopierades. Den byggdes upp igen från dina sparade pass.'
       );
       return this.rebuildRideHistory();
     }
-    return Array.isArray(list) ? list : [];
+    if (Array.isArray(list)) return list;
+    if (list !== null) {
+      try {
+        if (fs.existsSync(this.historyPath)) {
+          fs.copyFileSync(this.historyPath, `${this.historyPath}.corrupt-${Date.now()}`);
+        }
+      } catch {
+        // ignore backup failure
+      }
+      this.warnings.push(
+        'Passhistoriken hade fel format och byggdes upp igen från dina sparade pass.'
+      );
+    }
+    return fs.readdirSync(this.ridesDir).some((f) => /^ride-\d+\.json$/.test(f))
+      ? this.rebuildRideHistory()
+      : [];
   }
 
   /** Adds a history row for every saved ride file that the history does not list. */
@@ -525,9 +604,17 @@ export class AppStorage {
     if (Array.isArray(backupHistory)) {
       const list = this.loadRideHistory();
       const known = new Set(list.map((item) => item.id));
-      const extra = backupHistory.filter(
-        (item) => /^ride-\d+$/.test(String(item?.id || '')) && !known.has(item.id)
-      );
+      const settled = (s) => (['queued', 'error', 'pending'].includes(s) ? 'unknown' : s);
+      const extra = backupHistory
+        .filter((item) => /^ride-\d+$/.test(String(item?.id || '')) && !known.has(item.id))
+        .map((item) => ({
+          ...item,
+          uploads: {
+            ...(item.uploads || {}),
+            robur: settled(item.uploads?.robur),
+            strava: settled(item.uploads?.strava),
+          },
+        }));
       writeJsonAtomic(this.historyPath, [...list, ...extra]);
     }
     this.rebuildRideHistory();
@@ -537,7 +624,7 @@ export class AppStorage {
       const mine = this.loadCustomWorkouts();
       const known = new Set(mine.map((w) => w.id));
       const extra = backupWorkouts.filter(
-        (w) => w?.id && Array.isArray(w.blocks) && w.blocks.length > 0 && !known.has(w.id)
+        (w) => isValidStoredWorkout(w) && !known.has(w.id)
       );
       writeJsonAtomic(this.customWorkoutsPath, [...mine, ...extra]);
     }
@@ -625,8 +712,7 @@ export class AppStorage {
         const { data } = readJsonSafe(this.activeRidePath, null);
         // Same ID as the restored session will use, so save/discard can clear the file (#76)
         if (data && typeof data === 'object') {
-          const startMs = Date.parse(data.startedAtIso);
-          results.push({ ...data, rideId: data.rideId || `ride-${Number.isFinite(startMs) ? startMs : 0}` });
+          results.push({ ...data, rideId: legacyRideId(data) });
         }
       } catch {
         // ignore
@@ -666,10 +752,10 @@ export class AppStorage {
           // ignore
         }
       }
-      // The file from older versions belongs to this ride, or carries no ID at all (#76)
+      // The file from older versions belongs to this ride (#76, #109)
       try {
         const { data: legacy } = readJsonSafe(this.activeRidePath, null);
-        if (legacy && (!legacy.rideId || legacy.rideId === clean)) {
+        if (legacy && legacyRideId(legacy) === clean) {
           fs.unlinkSync(this.activeRidePath);
         }
       } catch {

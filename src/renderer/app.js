@@ -62,6 +62,7 @@ import {
 import {
   closeAllModals,
   closeRoburLoginModal,
+  closeWorkoutDetailModal,
   hasAnyOpenModal,
   resetRoburLoginForm,
   switchView,
@@ -111,6 +112,16 @@ async function initApp() {
 
   wireEvents();
   await loadInitialData();
+}
+
+function guarded(fn, fallback) {
+  return async (...args) => {
+    try {
+      await fn(...args);
+    } catch (err) {
+      showToast(cleanIpcError(err, fallback), true);
+    }
+  };
 }
 
 function wireEvents() {
@@ -190,6 +201,7 @@ function wireEvents() {
 
   // BLE Hardware (#45: warn & offer restart if connecting KICKR during a simulator ride!)
   $('btn-connect-trainer').addEventListener('click', async () => {
+    state.bleCancelledByUser = false;
     if (shouldUseCustomElectronBleModal(window.roburDesktop)) {
       $('ble-picker-title').textContent = 'Välj din Wahoo KICKR';
       $('ble-device-list').innerHTML = `<div class="ble-scanning-placeholder">📡 Söker efter Wahoo KICKR...</div>`;
@@ -223,13 +235,17 @@ function wireEvents() {
       }
     } catch (err) {
       $('modal-ble-picker').classList.add('hidden');
-      if (!/cancel/i.test(String(err?.message || ''))) {
+      const cancelled = /cancel/i.test(String(err?.message || ''));
+      if (cancelled && !state.bleCancelledByUser) {
+        showToast('Sökningen avbröts. Kontrollera att Bluetooth är påslaget i Windows.', true);
+      } else if (!cancelled) {
         showToast(`Bluetooth-anslutning misslyckades: ${cleanIpcError(err)}`, true);
       }
     }
   });
 
   $('btn-connect-hr').addEventListener('click', async () => {
+    state.bleCancelledByUser = false;
     if (shouldUseCustomElectronBleModal(window.roburDesktop)) {
       $('ble-picker-title').textContent = 'Välj din pulsmätare';
       $('ble-device-list').innerHTML = `<div class="ble-scanning-placeholder">📡 Söker efter pulsmätare...</div>`;
@@ -241,13 +257,17 @@ function wireEvents() {
       showToast(`Pulsmätare ansluten: ${info.name}!`);
     } catch (err) {
       $('modal-ble-picker').classList.add('hidden');
-      if (!/cancel/i.test(String(err?.message || ''))) {
+      const cancelled = /cancel/i.test(String(err?.message || ''));
+      if (cancelled && !state.bleCancelledByUser) {
+        showToast('Sökningen avbröts. Kontrollera att Bluetooth är påslaget i Windows.', true);
+      } else if (!cancelled) {
         showToast(`Kunde inte ansluta pulsmätare: ${cleanIpcError(err)}`, true);
       }
     }
   });
 
   $('btn-cancel-ble').addEventListener('click', () => {
+    state.bleCancelledByUser = true;
     $('modal-ble-picker').classList.add('hidden');
     window.roburDesktop.cancelBleSelection();
   });
@@ -334,12 +354,15 @@ function wireEvents() {
     await syncWithRoburForma();
   });
 
-  $('btn-robur-logout').addEventListener('click', async () => {
-    await window.roburDesktop.logoutRobur();
-    clearRoburClientState();
-    closeRoburLoginModal();
-    showToast('Du har loggat ut från RoburformaAI och kör nu fristående.');
-  });
+  $('btn-robur-logout').addEventListener(
+    'click',
+    guarded(async () => {
+      await window.roburDesktop.logoutRobur();
+      clearRoburClientState();
+      closeRoburLoginModal();
+      showToast('Du har loggat ut från RoburformaAI och kör nu fristående.');
+    }, 'Kunde inte logga ut.')
+  );
 
   $('btn-sync-robur').addEventListener('click', () => syncWithRoburForma());
 
@@ -353,38 +376,60 @@ function wireEvents() {
     $('modal-settings').classList.add('hidden');
   });
 
-  $('btn-save-profile-only').addEventListener('click', async () => {
-    const newMaxHr = Number($('set-maxhr').value) || 186;
-    const newRestHr = Number($('set-resthr').value) || 55;
-    const hrChanged =
-      newMaxHr !== state.settings.maxHr || newRestHr !== state.settings.restingHr;
+  $('btn-save-profile-only').addEventListener(
+    'click',
+    guarded(async () => {
+      const bad = ['set-ftp', 'set-weight', 'set-maxhr', 'set-resthr']
+        .map($)
+        .find((el) => el.value === '' || !el.checkValidity());
+      if (bad) {
+        bad.focus();
+        bad.reportValidity();
+        showToast('Ett värde saknas eller är utanför tillåtet intervall.', true);
+        return;
+      }
 
-    const partial = {
-      ftpWatts: Number($('set-ftp').value) || 200,
-      weightKg: Number($('set-weight').value) || 78,
-      maxHr: newMaxHr,
-      ...(newMaxHr !== state.settings.maxHr ? { maxHrSource: 'user' } : {}),
-      restingHr: newRestHr,
-      ...(hrChanged ? { customHrZones: null } : {}),
-    };
-    const updated = await window.roburDesktop.saveSettings(partial);
-    state.settings = { ...state.settings, ...updated };
-    onAthleteProfileUpdated(hrChanged ? null : undefined);
-    $('modal-settings').classList.add('hidden');
-    refreshAccountAndModeUi();
-    renderLibraryViews();
-    showToast('Profil & pulszoner sparade!');
-  });
+      const newMaxHr = Number($('set-maxhr').value);
+      const newRestHr = Number($('set-resthr').value);
+      if (newRestHr > newMaxHr - 15) {
+        $('set-resthr').focus();
+        showToast('Vilopulsen måste vara minst 15 slag lägre än maxpulsen.', true);
+        return;
+      }
+
+      const hrChanged =
+        newMaxHr !== state.settings.maxHr || newRestHr !== state.settings.restingHr;
+
+      const partial = {
+        ftpWatts: Number($('set-ftp').value),
+        weightKg: Number($('set-weight').value),
+        maxHr: newMaxHr,
+        ...(newMaxHr !== state.settings.maxHr ? { maxHrSource: 'user' } : {}),
+        restingHr: newRestHr,
+        ...(hrChanged ? { customHrZones: null } : {}),
+      };
+      const updated = await window.roburDesktop.saveSettings(partial);
+      state.settings = { ...state.settings, ...updated };
+      onAthleteProfileUpdated(hrChanged ? null : undefined);
+      $('modal-settings').classList.add('hidden');
+      refreshAccountAndModeUi();
+      renderLibraryViews();
+      showToast('Profil & pulszoner sparade!');
+    }, 'Kunde inte spara profilen.')
+  );
 
   $('btn-connect-strava-oauth').addEventListener('click', triggerDirectStravaLogin);
 
-  $('btn-disconnect-strava').addEventListener('click', async () => {
-    state.strava = await window.roburDesktop.disconnectStrava();
-    refreshAccountAndModeUi();
-    await openSettingsModal();
-    await renderHistoryList().catch(() => {});
-    showToast('Utloggad från Strava.');
-  });
+  $('btn-disconnect-strava').addEventListener(
+    'click',
+    guarded(async () => {
+      state.strava = await window.roburDesktop.disconnectStrava();
+      refreshAccountAndModeUi();
+      await openSettingsModal();
+      await renderHistoryList().catch(() => {});
+      showToast('Utloggad från Strava.');
+    }, 'Kunde inte logga ut från Strava.')
+  );
 
   // Custom Workout Builder & ZWO
   $('btn-open-builder').addEventListener('click', openWorkoutBuilderModal);
@@ -432,20 +477,23 @@ function wireEvents() {
     }
   });
 
-  $('btn-delete-custom').addEventListener('click', async () => {
-    if (
-      !state.previewWorkout ||
-      (state.previewWorkout.source !== 'custom' && state.previewWorkout.source !== 'zwo')
-    ) {
-      return;
-    }
-    state.savedCustomWorkouts = await window.roburDesktop.deleteCustomWorkout(
-      state.previewWorkout.id
-    );
-    $('modal-workout-detail').classList.add('hidden');
-    renderLibraryViews();
-    showToast('Passet borttaget.');
-  });
+  $('btn-delete-custom').addEventListener(
+    'click',
+    guarded(async () => {
+      if (
+        !state.previewWorkout ||
+        (state.previewWorkout.source !== 'custom' && state.previewWorkout.source !== 'zwo')
+      ) {
+        return;
+      }
+      state.savedCustomWorkouts = await window.roburDesktop.deleteCustomWorkout(
+        state.previewWorkout.id
+      );
+      closeWorkoutDetailModal();
+      renderLibraryViews();
+      showToast('Passet borttaget.');
+    }, 'Kunde inte ta bort passet.')
+  );
 
   $('btn-import-zwo').addEventListener('click', async () => {
     try {
@@ -466,9 +514,7 @@ function wireEvents() {
   });
 
   // Preview Modal
-  $('btn-close-detail').addEventListener('click', () => {
-    $('modal-workout-detail').classList.add('hidden');
-  });
+  $('btn-close-detail').addEventListener('click', closeWorkoutDetailModal);
   $('btn-launch-erg').addEventListener('click', () => {
     if (state.previewWorkout) loadWorkoutIntoCockpit(state.previewWorkout, 'erg');
   });
@@ -530,10 +576,13 @@ function wireEvents() {
   $('btn-connect-robur-after').addEventListener('click', openRoburLoginModal);
   $('btn-connect-strava-after').addEventListener('click', triggerDirectStravaLogin);
 
-  $('btn-export-tcx').addEventListener('click', async () => {
-    if (!state.lastCompleted) return;
-    await exportRideAsTcx(state.lastCompleted);
-  });
+  $('btn-export-tcx').addEventListener(
+    'click',
+    guarded(async () => {
+      if (!state.lastCompleted) return;
+      await exportRideAsTcx(state.lastCompleted);
+    }, 'Kunde inte spara .TCX-filen.')
+  );
 
   // Safe Cockpit Keyboard Shortcuts (#25, #53)
   window.addEventListener('keydown', (e) => {

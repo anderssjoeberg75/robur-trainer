@@ -18,7 +18,9 @@ import { switchView } from './views.js';
 /* ---------- Post-Workout Analysis, Safe Persistence & Auto-Sync (#40, #41) ---------- */
 export async function finishAndAnalyzeSession() {
   if (!state.engine || state.isFinishing || state.engine.isFinalized()) return;
-  const samples = state.engine.getSamples();
+  const engine = state.engine;
+  const workout = state.selectedWorkout;
+  const samples = engine.getSamples();
   if (samples.length === 0) {
     showToast('Starta passet först så att mätdata spelas in!', true);
     return;
@@ -28,19 +30,20 @@ export async function finishAndAnalyzeSession() {
   stopTickLoop();
   void state.ble?.releaseLoad();
 
+  let shouldDispatch = false;
   try {
-    // 1. Write a final crash checkpoint BEFORE marking finalized or attempting history write (#40)
-    const finalCheckpoint = state.engine.toCheckpoint();
+    // 1. Write a final crash checkpoint BEFORE marking finalized or attempting history write (#40, #106)
+    const finalCheckpoint = engine.toCheckpoint();
     await window.roburDesktop.saveRideCheckpoint(finalCheckpoint).catch(() => {});
 
-    state.engine.stopEarly();
-    state.engine.markFinalized();
+    engine.stopEarly();
+    engine.markFinalized();
     syncMainRideActiveFlag();
     $('btn-start-pause').textContent = '▶ Starta nytt pass';
 
-    const sessionFtp = state.engine.ftpWatts || state.settings.ftpWatts;
-    const rideSource = state.engine.rideSource || 'hardware';
-    const startedAtIso = state.engine.startedAtIso || new Date().toISOString();
+    const sessionFtp = engine.ftpWatts || state.settings.ftpWatts;
+    const rideSource = engine.rideSource || 'hardware';
+    const startedAtIso = engine.startedAtIso || new Date().toISOString();
     const rideStartDate = new Date(startedAtIso);
     const localRideDate = localDateString(
       Number.isNaN(rideStartDate.getTime()) ? new Date() : rideStartDate
@@ -48,7 +51,7 @@ export async function finishAndAnalyzeSession() {
 
     const summary = analyzeCompletedSession({
       samples,
-      workout: state.selectedWorkout,
+      workout,
       ftpWatts: sessionFtp,
       hrZones: state.hrZones,
     });
@@ -58,14 +61,14 @@ export async function finishAndAnalyzeSession() {
       readiness: state.readiness,
     });
 
-    const rideId = /^ride-\d+$/.test(state.engine.rideId)
-      ? state.engine.rideId
+    const rideId = /^ride-\d+$/.test(engine.rideId)
+      ? engine.rideId
       : `ride-${Date.parse(startedAtIso) || Date.now()}`;
 
     state.lastCompleted = {
       id: rideId,
       rideSource,
-      workoutTitle: state.selectedWorkout.title,
+      workoutTitle: workout.title,
       startedAtIso,
       summary,
       samples,
@@ -93,7 +96,7 @@ export async function finishAndAnalyzeSession() {
       await window.roburDesktop.appendHistory({
         id: rideId,
         rideSource,
-        title: state.selectedWorkout.title,
+        title: workout.title,
         date: localRideDate,
         durationSec: summary.durationSec,
         avgPowerWatts: summary.avgPowerWatts,
@@ -121,10 +124,14 @@ export async function finishAndAnalyzeSession() {
       : 'PASS KLART • KUNDE INTE SPARAS';
     await renderHistoryList().catch(() => {});
     switchView('analysis');
-
-    await runAutoDispatchForLastRide();
+    shouldDispatch = true;
   } finally {
+    // Allow starting a new ride while uploads run in the background (#106)
     state.isFinishing = false;
+  }
+
+  if (shouldDispatch) {
+    await runAutoDispatchForLastRide();
   }
 }
 
@@ -265,7 +272,10 @@ async function sendRide(
     uploadRoburFn: (payload) => window.roburDesktop.uploadCompletedWorkout(payload),
     uploadStravaFn: async (payload) => {
       try {
-        return await window.roburDesktop.uploadStravaTcx(payload);
+        return await window.roburDesktop.uploadStravaTcx({
+          ...payload,
+          rideId: rideRecord.id,
+        });
       } catch (err) {
         // The login may have expired: refresh before the panel decides which buttons to show (#72)
         const latest = await window.roburDesktop.getStravaStatus().catch(() => null);
@@ -284,8 +294,14 @@ async function sendRide(
     },
   });
 
-  if (res.robur.status === 'sent') rideRecord.roburSent = true;
-  if (res.strava.status === 'sent') rideRecord.stravaSent = true;
+  if (res.robur.status === 'sent') {
+    rideRecord.roburSent = true;
+    if (state.lastCompleted?.id === rideRecord.id) state.lastCompleted.roburSent = true;
+  }
+  if (res.strava.status === 'sent') {
+    rideRecord.stravaSent = true;
+    if (state.lastCompleted?.id === rideRecord.id) state.lastCompleted.stravaSent = true;
+  }
 
   if (/^ride-\d+$/.test(String(rideRecord.id || ''))) {
     const patch = {};
@@ -310,6 +326,18 @@ async function sendRide(
     showToast('Passet har skickats till Strava och bearbetas i bakgrunden.');
   }
   return res;
+}
+
+/** True when the latest ride may be auto-sent to the currently logged-in account (#93). */
+export async function mayAutoSendLastRide(service) {
+  const ride = state.lastCompleted;
+  if (!ride || ride.rideSource === 'simulator') return false;
+  const list = (await window.roburDesktop.listHistory().catch(() => [])) || [];
+  const up = list.find((x) => x.id === ride.id)?.uploads || {};
+  const account = up[`${service}Account`];
+  const current = service === 'robur' ? state.settings.email : state.strava.athleteName;
+  if (['sent', 'pending'].includes(up[service])) return false;
+  return !account || account === current;
 }
 
 export async function runAutoDispatchForLastRide({

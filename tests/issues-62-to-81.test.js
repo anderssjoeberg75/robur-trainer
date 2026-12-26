@@ -335,7 +335,12 @@ describe('Storage (#67, #75, #76, history tools)', () => {
   it('deletes a ride and restores it from a backup without touching newer data', () => {
     store.saveCompletedRide(ride('ride-1'));
     store.appendRideHistory({ id: 'ride-1', title: 'A', uploads: { strava: 'sent' } });
-    store.saveCustomWorkout({ id: 'w1', blocks: [{}] });
+    store.saveCustomWorkout({
+      id: 'w1',
+      title: 'W1',
+      totalDurationSec: 600,
+      blocks: [{ durationSec: 600, startSec: 0, endSec: 600, powerStartPct: 0.75, powerEndPct: 0.75 }],
+    });
     store.saveRoburSession({ email: 'a', sessionCookie: 'healthchat_session=x' });
     const backup = store.backupTo(dir);
     expect(path.basename(backup)).toMatch(/^RoburIndoorCycling-backup-/);

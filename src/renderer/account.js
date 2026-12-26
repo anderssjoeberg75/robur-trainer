@@ -2,7 +2,12 @@
 import { cleanIpcError } from '../core/format.js';
 import { computeLocalHrZones, isValidHrZones } from '../core/workout-parser.js';
 import { refreshCockpitUi } from './cockpit.js';
-import { flushUploadQueue, renderHistoryList, runAutoDispatchForLastRide } from './history.js';
+import {
+  flushUploadQueue,
+  mayAutoSendLastRide,
+  renderHistoryList,
+  runAutoDispatchForLastRide,
+} from './history.js';
 import { renderLibraryViews } from './library.js';
 import { $, showToast, state } from './state.js';
 import { closeRoburLoginModal, resetRoburLoginForm } from './views.js';
@@ -21,6 +26,7 @@ export function onAthleteProfileUpdated(remoteZones = undefined) {
   }
 
   state.simulator.updateAthlete(state.settings);
+  if (state.ble) state.ble.riderWeightKg = state.settings.weightKg;
   if (state.engine && state.engine.getState().status === 'idle') {
     state.engine.setFtp(state.settings.ftpWatts);
     refreshCockpitUi();
@@ -100,8 +106,7 @@ export function openRoburLoginModal() {
 }
 
 export async function sendLastRideAfterRoburLogin() {
-  const ride = state.lastCompleted;
-  if (!ride || ride.rideSource === 'simulator' || ride.roburSent) return;
+  if (!(await mayAutoSendLastRide('robur'))) return;
   await runAutoDispatchForLastRide({ forceRoburOnly: true });
 }
 
@@ -223,25 +228,29 @@ export async function syncWithRoburForma({ isStartup = false } = {}) {
 
 
 export async function openSettingsModal() {
-  const [s, st] = await Promise.all([
-    window.roburDesktop.loadSettings(),
-    window.roburDesktop.getStravaStatus(),
-  ]);
-  state.settings = { ...state.settings, ...s };
-  state.strava = st;
+  try {
+    const [s, st] = await Promise.all([
+      window.roburDesktop.loadSettings(),
+      window.roburDesktop.getStravaStatus(),
+    ]);
+    state.settings = { ...state.settings, ...s };
+    state.strava = st;
 
-  $('set-ftp').value = s.ftpWatts;
-  $('set-weight').value = s.weightKg;
-  $('set-maxhr').value = s.maxHr;
-  $('set-resthr').value = s.restingHr;
+    $('set-ftp').value = s.ftpWatts;
+    $('set-weight').value = s.weightKg;
+    $('set-maxhr').value = s.maxHr;
+    $('set-resthr').value = s.restingHr;
 
-  $('set-strava-status').textContent = st.connected
-    ? `✓ Inloggad (${st.athleteName})`
-    : 'Ej inloggad';
-  $('btn-connect-strava-oauth').classList.toggle('hidden', st.connected);
-  $('btn-disconnect-strava').classList.toggle('hidden', !st.connected);
+    $('set-strava-status').textContent = st.connected
+      ? `✓ Inloggad (${st.athleteName})`
+      : 'Ej inloggad';
+    $('btn-connect-strava-oauth').classList.toggle('hidden', st.connected);
+    $('btn-disconnect-strava').classList.toggle('hidden', !st.connected);
 
-  $('modal-settings').classList.remove('hidden');
+    $('modal-settings').classList.remove('hidden');
+  } catch (err) {
+    showToast(cleanIpcError(err, 'Kunde inte öppna profilen just nu.'), true);
+  }
 }
 
 export async function triggerDirectStravaLogin() {
@@ -253,11 +262,7 @@ export async function triggerDirectStravaLogin() {
       await openSettingsModal();
     }
     showToast(`Inloggad på Strava (${st.athleteName})! Alla pass skickas nu automatiskt.`);
-    if (
-      state.lastCompleted &&
-      state.lastCompleted.rideSource !== 'simulator' &&
-      !state.lastCompleted.stravaSent
-    ) {
+    if (await mayAutoSendLastRide('strava')) {
       await runAutoDispatchForLastRide({ forceStravaOnly: true });
     }
     await flushUploadQueue();
@@ -276,6 +281,8 @@ export function setSimulatorEnabled(enabled, persist = true) {
   $('dot-sim').className = enabled ? 'status-dot sim' : 'status-dot offline';
   $('lbl-sim').textContent = enabled ? 'Simulator: PÅ' : 'Simulator: AV';
   if (persist) {
-    window.roburDesktop.saveSettings({ useSimulator: state.settings.useSimulator });
+    window.roburDesktop
+      .saveSettings({ useSimulator: state.settings.useSimulator })
+      .catch((err) => showToast(cleanIpcError(err, 'Kunde inte spara simulatorläget.'), true));
   }
 }

@@ -68,7 +68,7 @@ export function renderWorkoutCard(workout) {
       ${buildWorkoutSvg(workout, 78, false)}
     </div>
     <div class="card-footer">
-      <div class="card-title">${escHtml(workout.title)}</div>
+      <button class="card-title" type="button">${escHtml(workout.title)}</button>
       <div class="card-bottom-row">
         <span class="muted-xs">${escHtml(prefixTag)}~${escHtml(workout.estimatedTss)} TSS · IF ${escHtml(workout.estimatedIf)}</span>
         <button class="btn-quick-ride" type="button" title="Starta passet direkt i cockpit">▶ Kör direkt</button>
@@ -83,7 +83,10 @@ export function renderWorkoutCard(workout) {
     loadWorkoutIntoCockpit(workout, mode);
   });
 
-  card.addEventListener('click', () => openWorkoutDetailModal(workout));
+  card.addEventListener('click', () => {
+    state.lastDetailTriggerEl = card.querySelector('button.card-title');
+    openWorkoutDetailModal(workout);
+  });
   return card;
 }
 
@@ -96,7 +99,13 @@ export function renderLibraryViews() {
         Inga kommande cykelpass i din 14-dagarsplan just nu — klicka på <strong>"Hämta mina pass"</strong> eller välj ett pass nedan!
       </div>`;
     } else {
-      state.plannedWorkouts.forEach((w) => planGrid.appendChild(renderWorkoutCard(w)));
+      state.plannedWorkouts.forEach((w) => {
+        try {
+          planGrid.appendChild(renderWorkoutCard(w));
+        } catch {
+          // skip malformed workout card (#96)
+        }
+      });
     }
   }
 
@@ -108,11 +117,18 @@ export function renderLibraryViews() {
 
   allLib
     .filter((w) => {
+      if (!w || typeof w !== 'object') return false;
       if (zf !== 'ALL' && w.primaryZoneId !== zf) return false;
-      if (q && !`${w.title} ${w.description}`.toLowerCase().includes(q)) return false;
+      if (q && !`${w.title || ''} ${w.description || ''}`.toLowerCase().includes(q)) return false;
       return true;
     })
-    .forEach((w) => libGrid.appendChild(renderWorkoutCard(w)));
+    .forEach((w) => {
+      try {
+        libGrid.appendChild(renderWorkoutCard(w));
+      } catch {
+        // skip malformed workout card (#96)
+      }
+    });
 }
 
 
@@ -176,6 +192,7 @@ export function openWorkoutDetailModal(workout) {
   });
 
   $('modal-workout-detail').classList.remove('hidden');
+  $('btn-close-detail')?.focus();
 }
 
 export function openWorkoutBuilderModal() {

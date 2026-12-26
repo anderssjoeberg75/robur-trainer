@@ -302,6 +302,7 @@ export class RoburAuthService {
         },
         15_000
       );
+      if (sanitizeSessionCookie(this.sessionCookie) !== cleanCookie) return 'unknown';
       if (res.status === 401) {
         this.sessionCookie = '';
         return 'expired';

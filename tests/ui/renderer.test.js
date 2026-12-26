@@ -272,4 +272,91 @@ describe('Renderer in a real browser', () => {
     await page.click('[data-hist-delete]');
     await page.waitForFunction(() => /Inga sparade pass/.test(document.querySelector('#history-list').textContent));
   });
+
+  it('#93: does not auto-send person A failed ride to person B after account switch', async () => {
+    await open({
+      settings: { loggedIn: true, email: 'a@example.com' },
+      roburUploadError: 'Tillfälligt fel',
+      roburDirectLogin: true,
+    });
+    await connectTrainer();
+    await startRide();
+    await page.click('#btn-finish-ride');
+    await page.waitForFunction(() => window.__calls.some((c) => c[0] === 'uploadCompletedWorkout'));
+    expect(await calls('uploadCompletedWorkout')).toHaveLength(1);
+
+    // Log out A and log in as B
+    await page.click('#btn-hdr-robur-login');
+    await page.click('#btn-robur-logout');
+    await page.click('#btn-hdr-robur-login');
+    await page.fill('#inp-robur-email', 'b@example.com');
+    await page.fill('#inp-robur-password', 'pw');
+    await page.click('#btn-submit-robur-login');
+    await page.waitForFunction(() => window.__calls.some((c) => c[0] === 'syncRoburWorkouts'));
+    expect(await calls('uploadCompletedWorkout')).toHaveLength(1);
+  });
+
+  it('#96: hides a corrupt custom workout card and still loads the 12 built-in workouts and history', async () => {
+    await open({
+      customWorkouts: [{ id: 'bad-1', title: 'Trasigt', blocks: [null] }],
+      ...oldRide({ robur: 'sent' }),
+    });
+    expect(await page.locator('#library-grid .workout-card').count()).toBe(12);
+    await page.click('[data-view=analysis]');
+    expect(await text('#history-list')).toContain('2026-12-24');
+  });
+
+  it('#100 & #101: rejects empty/out-of-range profile values and shows toast without pageerror when save/logout fails', async () => {
+    await open({
+      settings: { loggedIn: true, email: 'a@example.com', ftpWatts: 250 },
+      saveSettingsError: 'EBUSY: fil låst',
+      logoutError: 'EBUSY: fil låst',
+    });
+    await page.click('#btn-open-settings');
+    await page.fill('#set-ftp', '');
+    await page.click('#btn-save-profile-only');
+    expect(await calls('saveSettings')).toHaveLength(0);
+    expect(await text('#toast-bar')).toMatch(/saknas|intervall/i);
+
+    // Valid values but locked file -> toast error, zero pageerrors
+    await page.fill('#set-ftp', '260');
+    await page.fill('#set-weight', '72.3');
+    await page.click('#btn-save-profile-only');
+    await page.waitForFunction(() => /EBUSY/.test(document.querySelector('#toast-bar').textContent));
+
+    await page.click('#btn-close-settings');
+    await page.click('#btn-hdr-robur-login');
+    await page.click('#btn-robur-logout');
+    await page.waitForFunction(() => /EBUSY/.test(document.querySelector('#toast-bar').textContent));
+  });
+
+  it('#102: shows Bluetooth-off hint when requestDevice cancels without user clicking cancel', async () => {
+    await open({ bleRejectCancel: true });
+    await page.click('#btn-connect-trainer');
+    await page.waitForFunction(() => /Bluetooth är påslaget/i.test(document.querySelector('#toast-bar').textContent));
+  });
+
+  it('#106: pressing Space during delayed finish checkpoint does not reset ride ID or start time', async () => {
+    await open({ checkpointMs: 300 });
+    await connectTrainer();
+    await startRide();
+    await page.click('#btn-finish-ride');
+    await page.keyboard.press('Space');
+    await page.waitForFunction(() => window.__calls.some((c) => c[0] === 'saveCompletedRide'));
+    const saved = (await calls('saveCompletedRide'))[0][1];
+    const cpCall = (await calls('saveRideCheckpoint')).at(-1);
+    expect(saved.id).toBe(cpCall[1].rideId);
+  });
+
+  it('#110: workout card title is keyboard-focusable, opens detail modal on Enter, and returns focus on Escape', async () => {
+    await open();
+    const firstTitle = page.locator('#library-grid .card-title').first();
+    await firstTitle.focus();
+    await page.keyboard.press('Enter');
+    await page.waitForSelector('#modal-workout-detail', { state: 'visible' });
+    expect(await page.evaluate(() => document.activeElement?.id)).toBe('btn-close-detail');
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('#modal-workout-detail', { state: 'hidden' });
+    expect(await page.evaluate(() => document.activeElement?.className)).toContain('card-title');
+  });
 });
