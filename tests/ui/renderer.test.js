@@ -59,8 +59,17 @@ const connectTrainer = async () => {
   await page.click('#btn-connect-trainer');
   await page.waitForSelector('#dot-trainer.online');
 };
+async function openFirstCockpit() {
+  if (!(await page.isVisible('#view-cockpit'))) {
+    if (!(await page.isVisible('#view-library'))) {
+      await page.click('[data-view=library]');
+    }
+    await page.locator('#library-grid .btn-quick-ride').first().click();
+    await page.waitForSelector('#view-cockpit.active');
+  }
+}
 async function startRide() {
-  await page.click('[data-view=cockpit]');
+  await openFirstCockpit();
   await page.click('#btn-start-pause');
   await page.waitForFunction(() => document.querySelector('#ck-elapsed-time').textContent !== '00:00');
 }
@@ -84,20 +93,23 @@ describe('Renderer in a real browser', () => {
     expect(background).toBeGreaterThan(1900);
     expect(await page.isVisible('#recovery-banner')).toBe(false);
     expect(await page.isVisible('#update-banner')).toBe(false);
-    await page.click('[data-view=cockpit]');
+    expect(await page.locator('.dock [data-view=cockpit]').count()).toBe(0);
+    await page.locator('#library-grid .btn-quick-ride').first().click();
     expect(await page.isVisible('#view-cockpit')).toBe(true);
   });
 
   it('navigates with the dock, which names each button and never covers the last controls', async () => {
     await open();
     await page.setViewportSize({ width: 1024, height: 700 });
-    await page.hover('[data-view=cockpit]');
+    await page.hover('[data-view=analysis]');
     await page.waitForFunction(
-      () => getComputedStyle(document.querySelector('[data-view=cockpit] .dock-label')).opacity === '1'
+      () => getComputedStyle(document.querySelector('[data-view=analysis] .dock-label')).opacity === '1'
     );
-    await page.click('[data-view=cockpit]');
-    expect(await page.getAttribute('[data-view=cockpit]', 'aria-current')).toBe('page');
+    await page.click('[data-view=analysis]');
+    expect(await page.getAttribute('[data-view=analysis]', 'aria-current')).toBe('page');
     expect(await page.locator('.dock [aria-current]').count()).toBe(1);
+    await page.click('[data-view=library]');
+    await page.locator('#library-grid .btn-quick-ride').first().click();
     await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
     const dock = await page.locator('.dock').boundingBox();
     const controls = await page.locator('.trainer-control-bar').boundingBox();
@@ -110,7 +122,7 @@ describe('Renderer in a real browser', () => {
     await open({ customWorkoutsError: 'EBUSY: locked' });
     expect(await page.locator('.workout-card').count()).toBe(12);
     await page.waitForFunction(() => /egna pass/.test(document.querySelector('#toast-bar').textContent));
-    await page.click('[data-view=cockpit]');
+    await page.locator('#library-grid .btn-quick-ride').first().click();
     expect(await page.isVisible('#view-cockpit')).toBe(true);
   });
 
