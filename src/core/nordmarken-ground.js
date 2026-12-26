@@ -146,6 +146,9 @@ export class NordmarkenGround {
     const i = section.road.pts.findIndex((p) => /tunnel/i.test(p[3] || ''));
     const mid = (i / (section.road.pts.length - 1)) * section.lengthM;
     this.tunnel = { sectionId: section.id, fromM: mid - 70, toM: mid + 70 };
+    this.tunnel.path = Array.from({ length: 41 }, (_, k) =>
+      sampleSection(section, this.tunnel.fromM + k * 3.5)
+    );
   }
 
   /* ---------- Terrain ---------- */
@@ -429,6 +432,12 @@ export class NordmarkenGround {
   /* ---------- Trees ---------- */
 
   /** Trees in one 128 m tile. Deterministic: the same tile always gives the same forest. */
+  /** Under the rock of the tunnel, or within `pad` metres of its ends and sides. */
+  inTunnel(x, z, pad) {
+    const { path } = this.tunnel;
+    return path.some((p) => Math.hypot(p.x - x, p.z - z) < 4 + pad);
+  }
+
   treesInTile(tx, tz) {
     const out = [];
     const n = 11;
@@ -450,6 +459,7 @@ export class NordmarkenGround {
         const thin = 1 - 0.8 * smooth(1150, TREE_LINE_M, macroM);
         if (r3 > clamp(forest, 0.04, 0.95) * thin) continue;
         if (this.roadDistance(x, z) < ROAD_HALF_WIDTH_M + 3.5) continue;
+        if (this.inTunnel(x, z, 24)) continue;
         const y = this.height(x, z);
         const elevM = y / HEIGHT_FACTOR;
         if (elevM < 2.5 || elevM > TREE_LINE_M) continue;

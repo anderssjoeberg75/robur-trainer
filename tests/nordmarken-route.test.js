@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { NORDMARKEN_ROUTES } from '../src/core/nordmarken-data.js';
 import {
+  HEIGHT_FACTOR,
   JUNCTION_NOTICE_M,
   NODES,
   RideNavigator,
@@ -182,5 +183,19 @@ describe('Riding and choosing at junctions', () => {
     expect(nav.odoM).toBeCloseTo(400_000, 0);
     expect(Number.isFinite(nav.position.x)).toBe(true);
     expect(nav.legs.length).toBeLessThan(6);
+  });
+});
+
+describe('Junctions are level', () => {
+  it('meet on one flat surface, so that no road sticks up through another', () => {
+    for (const s of SECTIONS) {
+      for (const [node, at] of [[NODES[s.from], (m) => m], [NODES[s.to], (m) => s.lengthM - m]]) {
+        for (let m = 0; m <= 12; m += 1) {
+          const p = sampleSection(s, at(m));
+          if (Math.hypot(p.x - node.x, p.z - node.z) > 6) break;
+          expect(Math.abs(p.y - node.elevM * HEIGHT_FACTOR), `${s.id} ${node.name} ${m} m`).toBeLessThan(0.03);
+        }
+      }
+    }
   });
 });

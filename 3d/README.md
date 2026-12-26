@@ -1,19 +1,43 @@
 # 3D-värld för RoburIndoorCycling
 
-Här finns allt om 3D-världen: besluten, koden, bilderna och filmerna. **Inget här ingår i appen.** Installationsprogrammet tar bara med `src/`, så mappen påverkar varken appen eller dess storlek.
+**Världen Nordmarken är inbyggd i appen** sedan version 1.7.0 (26 december 2026). Den här mappen innehåller förlagan: besluten, prototyperna, bilderna och filmerna. Mappen följer inte med i installationsprogrammet, som bara tar med `src/`.
 
-Senast uppdaterad: 25 december 2026.
+## Nordmarken i appen
 
-## Läget just nu
+![Stortoppen i cockpiten](bilder/cockpit-3d-stortoppen.jpg)
+![Val av väg i en korsning](bilder/cockpit-3d-korsning.jpg)
 
 | Fråga | Svar |
 |---|---|
-| 3D-motor | Three.js, i samma fönster som appen |
-| Stil | Realistisk, nordiskt landskap. Godkänd av Anders den 24 december 2026. |
+| Väglängd | 145,3 km, 10 vägar, färdiga turer och valfri väg i varje korsning |
+| Fri körning | KICKR får vägens lutning en gång per sekund, högst 1 procentenhet ändring per sekund |
+| ERG-pass | Passet styr watten. Lutningen påverkar bara farten i världen. |
+| Fart | Räknas ur watt, vikt och lutning, med rörelsemängd så att den aldrig hoppar |
+| Grafik | Låg, Medel, Hög eller av. Upplösningen sänks automatiskt om datorn inte hinner med. |
 | Måldator | Windows med separat grafikkort, minst GTX 1070 |
-| Mål för flyt | 60 bilder per sekund. **Inte testat än.** |
-| Byggt i appen | Nej, inget |
-| Nästa steg | En körbar testversion av den realistiska scenen, skild från appen (inte beslutat) |
+| Mål för flyt | 60 bilder per sekund. **Inte mätt på ett riktigt grafikkort än.** |
+
+### Var koden finns
+
+| Fil | Innehåll |
+|---|---|
+| `src/core/nordmarken-data.js` | Vägar, sjöar, åar och terrängens grundform. Prototypen här använder samma fil. |
+| `src/core/nordmarken-route.js` | Vägnätet i meter, rutter, korsningar och kurvnummer |
+| `src/core/nordmarken-ground.js` | Markhöjd, vatten, broar, tunnel, hus och träd |
+| `src/core/world-ride.js`, `ride-view.js` | Åkturen sekund för sekund, och mjuk rörelse däremellan |
+| `src/renderer/world.js` | Knappar, ruttval, korsningsval och karta i cockpiten |
+| `src/renderer/world3d/` | Själva 3D-bilden. `three.js` skapas med `npm run build:three`. |
+| `src/renderer/world3d/assets/` | Cyklistens modell. Skapas av `modeller/lattvikt.py`. |
+
+### Skala
+
+Kartan i prototypen är en miniatyr med mycket breda vägar. I appen är en kartenhet 40 meter, så att väg, hus och cyklist får rätt storlek. Vägarna ritas därför inte exakt lika långa som de är att cykla: omgivningen rör sig ungefär 0,6 till 1,5 gånger verklig fart, beroende på väg. Farten, sträckan och lutningen i cockpiten är alltid de riktiga.
+
+### Kvar att göra
+
+- Mät flytet på måldatorn, i alla tre lägena.
+- Provkör lutningen med en riktig KICKR.
+- Världen börjar om från ruttens start om ett avbrutet pass återställs.
 
 ## Så ser det ut
 
@@ -121,45 +145,12 @@ Klippen är gjorda för högst 4,5 sekunder. Gräs och detaljerade träd finns b
 - **Koreografi:** när cyklisterna reser sig och tittar åt sidan styrs av `PLAN` i `varld.js`.
 - **Upprepningsbart:** `grab(t)` ger bildrutan för tiden `t` i sekunder.
 
-## Kvar att lösa
-
-### Prestanda
-
-- Scenen har aldrig körts på ett riktigt grafikkort. Skogsvyn mättes till ungefär **11 miljoner trianglar och 6 500 ritanrop** per bildruta i första filmens version. Det är för tungt och måste bantas.
-- Banta i den här ordningen: gräset, antalet ritanrop, träden på mellanavstånd, skuggornas upplösning.
-- Upplösningen bör sänkas automatiskt när flytet sjunker, och det bör finnas lägena låg, medel och hög. Prototypen har grafiklägen att utgå från.
-- Världen måste laddas i bitar medan man cyklar. Nu byggs bara de första 40 metrarna i detalj.
-
-### Utseende
-
-- Tallar och träd på håll ser fortfarande lite klumpiga ut.
-- Några bergstoppar vid sjön är taggiga.
-- Ansikten är stela på nära håll, och kläderna saknar veck som rör sig.
-
-## Att bygga in i appen
-
-1. **Mjuk rörelse.** Appen får nya värden ungefär en gång per sekund. Farten måste räknas fram mjukt däremellan, annars rycker det.
-2. **Fart från watt.** `estimateSpeedKmhFromWatts` i `src/core/simulator.js` räknar bara på platt väg. Den behöver ta hänsyn till lutning.
-3. **Lutning till trainern.** `encodeFtmsIndoorBikeSimulation` i `src/core/ble-protocols.js` kan redan skicka lutning till KICKR. I dag används den av det manuella motståndsreglaget.
-4. **ERG-pass.** När ett pass styr watten ska backarna bara synas, inte ändra motståndet. Låt bara lutningen styra i fri körning.
-5. **Säkerhetsregler.** Appens sida (`src/renderer/index.html`) tillåter bara egna skript. Den inbäddade `importmap` som används här fungerar därför inte där. Packa ihop koden till en egen fil, och kontrollera att modeller och Draco-avkodaren går att ladda.
-6. **Paketering.** Three.js, texturer och modeller måste hamna under `src/` eller läggas till i `build.files` i `package.json`.
-7. **Avstängbart.** Appen ska fungera som vanligt på datorer utan separat grafikkort.
-
-Föreslagen ordning:
-
-1. Körbar testversion av den realistiska scenen med simulerade watt och FPS-mätare.
-2. Mät på måldatorn och banta tills den håller 60 bilder per sekund.
-3. Bygg in i träningsvyn med riktiga watt och kadens.
-4. Skicka lutning till KICKR i fri körning.
-5. Fler banor, väder och andra cyklister.
-
 ## Licenser
 
 | Vad | Licens |
 |---|---|
 | Three.js | MIT |
-| Träd, bark, gräs, stenar och blommor (`@dgreenheck/ez-tree`) | Paketet är MIT. **Kontrollera texturernas ursprung innan något släpps.** |
+| Träd, bark, gräs, stenar och blommor (`@dgreenheck/ez-tree`) | Paketet är MIT. Används bara i den här mappen. Appens träd ritas av egen kod, eftersom texturernas ursprung inte är klarlagt. |
 | Verktyget som skapar kropparna (`ara3d`) | MIT |
 | Människokropparna (`ara3d-data`, från MakeHuman) | CC0, se `modeller/LICENS-ara3d-data.txt` |
 

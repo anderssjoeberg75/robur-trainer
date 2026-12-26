@@ -11,7 +11,7 @@ import * as THREE from './three.js';
 
 const LANE_M = 1.35; // The rider keeps to the right
 const WHEEL_RADIUS_M = 0.34;
-const CAMERA_BACK_M = 4.7;
+const CAMERA_BACK_M = 5.3;
 const CAMERA_UP_M = 2.0;
 
 let sharedGround = null; // Takes about a second to build, and is the same for every quality
@@ -32,6 +32,8 @@ export class NordmarkenScene {
     this.phase = 0.6;
     this.cadence = 0;
     this.stand = 0;
+    this.heading = 0;
+    this.slope = 0;
     this.frames = 0;
     this.drawn = 0;
     this.scale = 1;
@@ -140,7 +142,8 @@ export class NordmarkenScene {
     this.camera.aspect = w / h;
     // Wide screens keep a natural height of view, narrow ones a useful width
     this.camera.fov = w / h > 1.4 ? 55 : 66;
-    this.camera.updateProjectionMatrix();
+    // Moved up a little: the panels at the bottom must not hide the legs
+    this.camera.setViewOffset(w, h, 0, h * 0.075, w, h);
   }
 
   _place(dt) {
@@ -164,18 +167,31 @@ export class NordmarkenScene {
     c.setPhase(this.phase, { st: this.stand, sway: this.cadence > 5 ? 1 : 0.2, look: 0.05 * Math.sin(this.seconds * 0.7) });
     c.roll((odo / WHEEL_RADIUS_M) % (Math.PI * 2));
 
-    const back = pathPose(nav, odo - CAMERA_BACK_M);
-    const eye = new THREE.Vector3(
-      back.x - back.tz * LANE_M * 0.55,
-      Math.max(back.y, p.y - p.slope * CAMERA_BACK_M) + CAMERA_UP_M,
-      back.z + back.tx * LANE_M * 0.55
+    // The camera stays behind the rider and swings softly into bends, also hairpins
+    const ahead = pathPose(nav, odo + 9);
+    const heading = Math.atan2(p.tx + ahead.tx * 0.7, p.tz + ahead.tz * 0.7);
+    const jumped = Math.hypot(p.x - this.camera.position.x, p.z - this.camera.position.z) > 60;
+    const ease = jumped || dt === 0 ? 1 : 1 - Math.exp(-dt * 2.2);
+    const turn = heading - this.heading;
+    this.heading += Math.atan2(Math.sin(turn), Math.cos(turn)) * ease;
+    this.slope += (p.slope - this.slope) * ease;
+    const hx = Math.sin(this.heading);
+    const hz = Math.cos(this.heading);
+    const centre = LANE_M * 0.55; // Slightly left of the rider, so that the road ahead is seen
+    const eye = this.camera.position.set(
+      p.x - p.tz * centre - hx * CAMERA_BACK_M,
+      0,
+      p.z + p.tx * centre - hz * CAMERA_BACK_M
     );
-    const ahead = pathPose(nav, odo + 11);
-    const look = new THREE.Vector3(ahead.x, (ahead.y + p.y + p.slope * 11) / 2 + 1.25, ahead.z);
-    const ease = dt === 0 ? 1 : 1 - Math.exp(-dt * 6);
-    this.lookAt = this.lookAt && eye.distanceTo(this.camera.position) < 40 ? this.lookAt.lerp(look, ease) : look;
-    this.camera.position.copy(eye);
-    this.camera.lookAt(this.lookAt);
+    eye.y = Math.max(
+      p.y - this.slope * CAMERA_BACK_M + CAMERA_UP_M,
+      this.ground.height(eye.x, eye.z) + 1.1
+    );
+    this.camera.lookAt(
+      p.x - p.tz * centre + hx * 10,
+      p.y + this.slope * 10 + 1.25,
+      p.z + p.tx * centre + hz * 10
+    );
     this.sky.position.copy(eye);
 
     // The shadow box follows in whole texels, otherwise shadow edges shimmer

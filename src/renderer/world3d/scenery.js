@@ -67,7 +67,7 @@ function addRoads(scene, shadows) {
     }
   }
   // Plain asphalt where roads meet
-  const plain = new THREE.MeshStandardMaterial({ color: '#3f4144', roughness: 0.95 });
+  const plain = new THREE.MeshStandardMaterial({ color: '#4c4e52', roughness: 0.95 });
   for (const node of NODES) {
     const g = new THREE.CylinderGeometry(6.4, 6.8, 0.1, 28);
     const mesh = placed(new THREE.Mesh(g, plain), node.x, node.elevM * HEIGHT_FACTOR - 0.02, node.z);
@@ -87,6 +87,7 @@ function addPosts(scene, ground) {
       for (const e of [-1, 1]) {
         const x = p.x - p.tz * e * 4.4;
         const z = p.z + p.tx * e * 4.4;
+        if (ground.inTunnel(x, z, 3)) continue;
         spots.push([x, ground.height(x, z), z]);
       }
     }
@@ -188,7 +189,13 @@ function addBridges(scene, ground, shadows) {
 function addTunnel(scene, ground, rock) {
   const { sectionId, fromM, toM } = ground.tunnel;
   const s = SECTIONS.find((q) => q.id === sectionId);
-  const lining = new THREE.MeshStandardMaterial({ color: '#4a4844', roughness: 1, side: THREE.DoubleSide });
+  const lining = new THREE.MeshStandardMaterial({
+    color: '#6d6962',
+    emissive: '#3a2f20', // Lamplight
+    roughness: 1,
+    side: THREE.DoubleSide,
+    flatShading: true,
+  });
   const rings = 36;
   const arc = 14;
   // The rock uses the terrain's own material, so that it blends with the hillside
@@ -221,6 +228,15 @@ function addTunnel(scene, ground, rock) {
   };
   shell(5.4, 1.15, lining, false);
   shell(21, 0.95, rock, true);
+  // Gravel floor from wall to wall
+  const floor = [];
+  const floorIdx = [];
+  for (let i = 0; i <= rings; i++) {
+    const q = sampleSection(s, fromM + ((toM - fromM) * i) / rings);
+    for (const w of [-5.6, 5.6]) floor.push(q.x - q.tz * w, q.y - 0.12, q.z + q.tx * w);
+    if (i) floorIdx.push(i * 2 - 2, i * 2 - 1, i * 2, i * 2 - 1, i * 2 + 1, i * 2);
+  }
+  scene.add(new THREE.Mesh(geometryFrom(floor, null, null, floorIdx), lining));
   // Portals: a rough rock wall around the opening, with a stone frame
   const frame = new THREE.MeshStandardMaterial({ color: '#8f8b82', roughness: 0.95 });
   for (const [d, dir] of [[fromM, 1], [toM, -1]]) {

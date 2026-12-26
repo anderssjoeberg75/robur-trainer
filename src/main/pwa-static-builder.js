@@ -26,16 +26,22 @@ export function buildStaticPwaBundle({
 
   let filesWritten = 0;
 
-  // 1. Copy all renderer files, rewriting ../core/ -> ./core/ and browser CSP
-  for (const entry of fs.readdirSync(rendererDir, { withFileTypes: true })) {
+  // 1. Copy all renderer files and subfolders, rewriting the browser CSP and the path to core/,
+  //    which is one level closer in the bundle: ../core/ -> ./core/ and ../../core/ -> ../core/
+  for (const entry of fs.readdirSync(rendererDir, { withFileTypes: true, recursive: true })) {
     if (!entry.isFile()) continue;
-    const srcPath = path.join(rendererDir, entry.name);
-    const dstPath = path.join(outDir, entry.name);
+    const srcPath = path.join(entry.parentPath, entry.name);
+    const dstPath = path.join(outDir, path.relative(rendererDir, srcPath));
+    fs.mkdirSync(path.dirname(dstPath), { recursive: true });
 
     if (entry.name.endsWith('.js')) {
+      const isTopLevel = path.dirname(srcPath) === rendererDir;
       const rewritten = fs
         .readFileSync(srcPath, 'utf8')
-        .replace(/from\s+['"]\.\.\/core\//g, "from './core/");
+        .replace(
+          isTopLevel ? /(from\s+['"])\.\.\/core\//g : /(from\s+['"])\.\.\/\.\.\/core\//g,
+          isTopLevel ? '$1./core/' : '$1../core/'
+        );
       fs.writeFileSync(dstPath, rewritten, 'utf8');
     } else if (entry.name === 'index.html') {
       const html = fs

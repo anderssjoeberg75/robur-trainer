@@ -378,6 +378,7 @@ export class Forest {
       const z = (tz + r2) * GRASS_TILE;
       if (noise2(x / 9, z / 9) + r1 * 0.9 < 0.1) continue;
       if (this.ground.roadDistance(x, z) < 4.5) continue;
+      if (this.ground.inTunnel(x, z, 3)) continue;
       const y = this.ground.height(x, z);
       if (y < 2 || y / HEIGHT_FACTOR > 1650) continue;
       const water = this.ground.waterLevel(x, z);
@@ -425,7 +426,7 @@ export class Forest {
         if (n >= 16000) break;
         m.compose(new THREE.Vector3(t.x, t.y - 0.04, t.z), q.setFromAxisAngle(up, t.a), new THREE.Vector3(t.s, t.s, t.s));
         this.grass.setMatrixAt(n, m);
-        this.grass.setColorAt(n, colour.setRGB(0.72 + t.dry * 0.5, 0.74 + t.dry * 0.2, 0.62));
+        this.grass.setColorAt(n, colour.setRGB(0.6 + t.dry * 0.4, 0.8 + t.dry * 0.12, 0.66));
         n++;
       }
     }

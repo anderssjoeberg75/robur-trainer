@@ -51,8 +51,8 @@ export function advanceRiderSpeed(
   const steps = Math.max(1, Math.ceil(finite(dtSeconds, 1) / 0.05));
   const dt = finite(dtSeconds, 1) / steps;
   for (let i = 0; i < steps; i++) {
-    // Below 2 m/s the pedal force is capped, otherwise the first turn would be explosive
-    const push = p / Math.max(2, v);
+    // From a standstill the pedals always overcome the hill, but the start is never explosive
+    const push = Math.min(p / Math.max(0.3, v), Math.max(0, constantForce) + (kg + BIKE_KG) * 1.2);
     const force = push - AERO_TERM * v * v - constantForce;
     v = Math.max(0, Math.min(MAX_DESCENT_MPS, v + (force / (kg + BIKE_KG)) * dt));
   }

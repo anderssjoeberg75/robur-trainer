@@ -164,6 +164,20 @@ describe('Buildings', () => {
 });
 
 describe('Trees', () => {
+  it('never grow inside the tunnel', () => {
+    const { sectionId, fromM, toM } = ground.tunnel;
+    const s = SECTIONS.find((q) => q.id === sectionId);
+    for (let d = fromM; d <= toM; d += 5) {
+      const p = sampleSection(s, d);
+      expect(ground.inTunnel(p.x, p.z, 0)).toBe(true);
+      for (const t of ground.treesInTile(Math.floor(p.x / 128), Math.floor(p.z / 128))) {
+        expect(Math.hypot(t.x - p.x, t.z - p.z)).toBeGreaterThan(12);
+      }
+    }
+    const outside = sampleSection(s, fromM - 60);
+    expect(ground.inTunnel(outside.x, outside.z, 6)).toBe(false);
+  });
+
   it('stand on dry ground, off the roads and clear of buildings, up to the tree line', () => {
     const alpe = NORDMARKEN_ROUTES.find((r) => r.id === 'r7');
     expect(alpe).toBeTruthy();

@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest';
+import { classifyCockpitKeyAction } from '../src/core/session-engine.js';
+import { estimateSpeedKmhFromWatts } from '../src/core/simulator.js';
 import { WorldRide } from '../src/core/world-ride.js';
 import { BleHardwareManager } from '../src/renderer/ble-hardware-manager.js';
 
@@ -39,6 +41,18 @@ describe('Riding through the 3D world second by second', () => {
     expect(off).toBeLessThan(0.1); // On average it is the grade under the wheels
     expect(biggest).toBeGreaterThan(0);
     expect(biggest).toBeLessThan(1.001);
+  });
+
+  it('gets going from a standstill on the steep start of Stortoppen, also with few watts', () => {
+    for (const watts of [60, 100, 180, 300]) {
+      const ride = new WorldRide('alpe-tur');
+      const first = ride.tick({ watts, weightKg: 78 }).speedKmh;
+      expect(first).toBeGreaterThan(0.2);
+      expect(first).toBeLessThan(5); // No explosive start either
+      const later = run(ride, 40, watts).speedKmh;
+      const steady = estimateSpeedKmhFromWatts(watts, 78, ride.nav.position.gradePct);
+      expect(Math.abs(later - steady), `${watts} W`).toBeLessThan(0.8);
+    }
   });
 
   it('stands still after a restart on a new route', () => {
@@ -121,5 +135,16 @@ describe('KICKR follows the road grade', () => {
     const { mgr, writes } = connected('CPS_READONLY');
     await mgr.setRoadGradePercent(8);
     expect(writes).toHaveLength(0);
+  });
+});
+
+describe('Choosing the way with the keyboard', () => {
+  const key = (k, extra = {}) => classifyCockpitKeyAction({ key: k, isCockpitActive: true, ...extra });
+  it('uses left and right arrows, but not while a slider or list has focus', () => {
+    expect(key('ArrowLeft')).toBe('turn_left');
+    expect(key('ArrowRight')).toBe('turn_right');
+    expect(key('ArrowRight', { activeTag: 'INPUT', activeInputType: 'range' })).toBe(null);
+    expect(key('ArrowRight', { activeTag: 'SELECT' })).toBe(null);
+    expect(key('ArrowRight', { hasOpenModal: true })).toBe(null);
   });
 });

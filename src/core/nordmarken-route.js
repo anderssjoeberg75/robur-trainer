@@ -226,10 +226,19 @@ function elevationAt(s, distM) {
 }
 
 /** Position on a section, ridden from its start: metres, unit direction, height and grade. */
+/** The picture is level around junctions, also where the road up to them is steep. */
+function levelledAtEnds(s, drawn, y) {
+  const [node, near] =
+    drawn * 2 < s.drawnM ? [NODES[s.from], drawn] : [NODES[s.to], s.drawnM - drawn];
+  const t = clamp((near - 8) / 52, 0, 1);
+  return lerp(node.elevM * HEIGHT_FACTOR, y, t * t * (3 - 2 * t));
+}
+
 export function sampleSection(s, distM) {
   const d = clamp(distM, 0, s.lengthM);
   const n = s.line.length - 1;
-  const at = clamp((drawnDistance(s, d) / s.drawnM) * n, 0, n);
+  const drawn = drawnDistance(s, d);
+  const at = clamp((drawn / s.drawnM) * n, 0, n);
   const i = Math.min(n - 1, Math.floor(at));
   const t = at - i;
   const a = s.line[i];
@@ -252,7 +261,7 @@ export function sampleSection(s, distM) {
   const elevM = elevationAt(s, d);
   return {
     x: lerp(a.x, b.x, t),
-    y: elevM * HEIGHT_FACTOR,
+    y: levelledAtEnds(s, drawn, elevM * HEIGHT_FACTOR),
     z: lerp(a.z, b.z, t),
     tx: tx / len,
     tz: tz / len,

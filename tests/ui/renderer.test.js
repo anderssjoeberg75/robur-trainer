@@ -1,13 +1,6 @@
-import fs from 'node:fs';
-import http from 'node:http';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { chromium } from 'playwright-core';
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
-import { installFakeDesktop } from './fake-desktop.js';
+import { afterEach, describe, expect, it } from 'vitest';
+import { openApp } from './harness.js';
 
-const SRC = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'src');
-const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.jpg': 'image/jpeg' };
 const LOGGED_IN = { loggedIn: true, email: 'a@example.com' };
 const STRAVA = { connected: true, athleteName: 'Test' };
 const MIXED_ZWO = {
@@ -16,42 +9,16 @@ const MIXED_ZWO = {
     '<workout_file><name>Mix</name><workout><FreeRide Duration="300"/><SteadyState Duration="600" Power="0.9"/></workout></workout_file>',
 };
 
-let server;
-let browser;
 let page;
 let pageErrors;
 
-beforeAll(async () => {
-  server = http.createServer((req, res) => {
-    const file = path.join(SRC, new URL(req.url, 'http://x').pathname);
-    if (!file.startsWith(SRC) || !fs.existsSync(file)) return res.writeHead(404).end();
-    return res.writeHead(200, { 'content-type': TYPES[path.extname(file)] }).end(fs.readFileSync(file));
-  });
-  await new Promise((r) => server.listen(0, '127.0.0.1', r));
-  // CI uses the browser that is already installed on the runner
-  const executablePath = process.env.UI_BROWSER_PATH;
-  browser = await chromium.launch(
-    executablePath ? { executablePath } : { channel: process.env.UI_BROWSER_CHANNEL || 'chrome' }
-  );
-});
-afterAll(async () => {
-  await browser?.close();
-  server?.close();
-});
 afterEach(async () => {
   await page?.close();
   expect(pageErrors).toEqual([]);
 });
 
 async function open(cfg = {}) {
-  page = await browser.newPage();
-  page.setDefaultTimeout(5000);
-  pageErrors = [];
-  page.on('pageerror', (e) => pageErrors.push(e.message));
-  page.on('dialog', (d) => (cfg.dismissDialogs ? d.dismiss() : d.accept()));
-  await page.addInitScript(installFakeDesktop, cfg);
-  await page.goto(`http://127.0.0.1:${server.address().port}/renderer/index.html`);
-  await page.waitForFunction(() => window.__calls?.some((c) => c[0] === 'checkForUpdate'));
+  ({ page, pageErrors } = await openApp(cfg));
 }
 const text = (sel) => page.textContent(sel);
 const calls = (name) => page.evaluate((n) => window.__calls.filter((c) => c[0] === n), name);
@@ -82,7 +49,7 @@ async function rideAndFinish() {
 describe('Renderer in a real browser', () => {
   it('starts with every button working and the built-in workouts visible', async () => {
     await open();
-    expect(await page.locator('.workout-card').count()).toBe(12);
+    expect(await page.locator('.workout-card').count()).toBe(13);
     // The background must really load under the page's content security policy
     const background = await page.evaluate(async () => {
       const img = new Image();
@@ -120,7 +87,7 @@ describe('Renderer in a real browser', () => {
 
   it('#62: one unreadable file does not disable the app', async () => {
     await open({ customWorkoutsError: 'EBUSY: locked' });
-    expect(await page.locator('.workout-card').count()).toBe(12);
+    expect(await page.locator('.workout-card').count()).toBe(13);
     await page.waitForFunction(() => /egna pass/.test(document.querySelector('#toast-bar').textContent));
     await page.locator('#library-grid .btn-quick-ride').first().click();
     expect(await page.isVisible('#view-cockpit')).toBe(true);
@@ -315,12 +282,12 @@ describe('Renderer in a real browser', () => {
     expect(await calls('uploadCompletedWorkout')).toHaveLength(1);
   });
 
-  it('#96: hides a corrupt custom workout card and still loads the 12 built-in workouts and history', async () => {
+  it('#96: hides a corrupt custom workout card and still loads the built-in workouts and history', async () => {
     await open({
       customWorkouts: [{ id: 'bad-1', title: 'Trasigt', blocks: [null] }],
       ...oldRide({ robur: 'sent' }),
     });
-    expect(await page.locator('#library-grid .workout-card').count()).toBe(12);
+    expect(await page.locator('#library-grid .workout-card').count()).toBe(13);
     await page.click('[data-view=analysis]');
     expect(await text('#history-list')).toContain('2026-12-24');
   });
