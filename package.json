@@ -1,6 +1,6 @@
 {
   "name": "robur-indoor-cycling",
-  "version": "1.6.5",
+  "version": "1.7.0",
   "description": "Fristående Windows- & PWA-app för Wahoo KICKR, Bluetooth-puls, Strava och RoburformaAI",
   "author": "Anders Sjöberg",
   "license": "MIT",
@@ -13,6 +13,7 @@
     "test:ui": "vitest run --config vitest.ui.config.js",
     "test:watch": "vitest",
     "build:icon": "node scripts/generate-icon.js",
+    "build:three": "node scripts/build-three.js",
     "build:pwa": "node scripts/generate-icon.js && node scripts/build-pwa.js",
     "dist:win": "node scripts/generate-icon.js && node scripts/build-windows.js --target nsis",
     "dist:store": "node scripts/generate-icon.js && node scripts/build-windows.js --target appx",
@@ -71,6 +72,8 @@
     "electron": "^45.8.2",
     "electron-builder": "^26.18.0",
     "playwright-core": "^1.66.1",
+    "rolldown": "1.6.0",
+    "three": "0.180.0",
     "vitest": "^5.1.2"
   },
   "overrides": {

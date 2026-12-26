@@ -55,6 +55,8 @@ const ROBUR_PARTITION = 'persist:roburforma';
 const MAX_ZWO_FILE_BYTES = 1_048_576; // 1 MB (#8)
 
 app.commandLine.appendSwitch('enable-web-bluetooth', 'true');
+// Computers with two graphics chips: draw the 3D world on the fast one
+app.commandLine.appendSwitch('force_high_performance_gpu');
 
 let mainWindow = null;
 let storage = null;

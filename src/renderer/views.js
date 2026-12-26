@@ -1,6 +1,7 @@
 /** View switching and modals. */
 import { drawCockpitCanvas } from './cockpit.js';
 import { $, state } from './state.js';
+import { syncScene } from './world.js';
 
 export function switchView(viewName) {
   document.querySelectorAll('.nav-tab').forEach((btn) => {
@@ -13,6 +14,7 @@ export function switchView(viewName) {
     pane.classList.toggle('active', pane.id === `view-${viewName}`);
   });
   if (viewName === 'cockpit') drawCockpitCanvas();
+  syncScene();
 }
 
 export function hasAnyOpenModal() {

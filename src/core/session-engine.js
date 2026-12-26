@@ -53,6 +53,9 @@ export function classifyCockpitKeyAction({
   }
   if (key === 'ArrowUp') return 'increase';
   if (key === 'ArrowDown') return 'decrease';
+  // The resistance slider uses the sideways arrows itself
+  if (key === 'ArrowLeft' && inpType !== 'range') return 'turn_left';
+  if (key === 'ArrowRight' && inpType !== 'range') return 'turn_right';
   return null;
 }
 

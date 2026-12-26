@@ -5,7 +5,7 @@
 
 **RoburIndoorCycling** är ett fristående, installerbart **Windows-skrivbordsprogram** för inomhuscykling på **Wahoo KICKR** med **Bluetooth-pulsmätning** — byggt för att vara så enkelt som möjligt att använda:
 
-- **Kör helt fristående direkt:** 12 inbyggda cykelpass, **`▶ Kör direkt`** på alla passkort, egen passbyggare och `.ZWO`-import.
+- **Kör helt fristående direkt:** 13 inbyggda cykelpass, **`▶ Kör direkt`** på alla passkort, egen passbyggare och `.ZWO`-import.
 - **Vanlig inloggning till både [RoburformaAI](https://app.roburformaai.app) och [Strava](https://www.strava.com):** Inga API-nycklar, inget Client ID och ingen Client Secret — du loggar bara in med ditt vanliga konto i ett klick.
 - **Direkt autosändning utan frågor:** Har du loggat in på **RoburformaAI** och/eller **Strava** skickas varje avslutat pass **automatiskt och omedelbart utan några frågor eller extra klick** så fort du cyklat klart (inklusive full 1 Hz `.TCX`-effekt- och pulskurva till Strava och AI-analys i RoburformaAI).
 
@@ -28,12 +28,19 @@ Styr målwatten automatiskt på din Wahoo KICKR i ERG-läge eller växla till fr
 
 ![Live ERG- och motstånds-cockpit](docs/screenshots/04-live-cockpit.png)
 
-### 4. Efteranalys & Automatisk synkning utan frågor
+### 4. Cykla i 3D-världen Nordmarken
+Slå på **3D-värld** i cockpiten och cykla på 145 km väg: kust, dalar, skog, berg och Stortoppen med 21 numrerade kurvor. Välj rutt före start och väg i korsningarna. I fri körning följer KICKR vägens lutning. I ERG-pass styr passet watten som vanligt, och backarna påverkar bara farten.
+
+![Cyklisten i en backe på Stortoppen](3d/bilder/cockpit-3d-stortoppen.jpg)
+
+Grafiken finns i lägena Låg, Medel och Hög. Appen föreslår läge efter datorns grafik, och utan 3D fungerar allt som förut.
+
+### 5. Efteranalys & Automatisk synkning utan frågor
 Så fort passet avslutas skickas det omedelbart i bakgrunden till **RoburformaAI** och/eller **Strava** (1 Hz `.TCX` med komplett effekt- och pulskurva) om du är inloggad — helt utan bekräftelserutor.
 
 ![Efteranalys med automatisk synkning till RoburformaAI och Strava](docs/screenshots/05-post-workout-analysis.png)
 
-### 5. Passdetaljer & Egen Passbyggare
+### 6. Passdetaljer & Egen Passbyggare
 
 | Passdetaljer (`Rønnestad 30/15 Starter`) | Skapa eget pass |
 |---|---|
@@ -113,6 +120,7 @@ Helt *alla* Windows-datorer går inte att nå: Electron, som appen bygger på, k
 |---|---|
 | `Space` | Starta / Pausa passet |
 | `Pil Upp` / `Pil Ner` | Höj / sänk intensitet (`±1 %`) eller motstånd (`±2 %`) |
+| `Pil Vänster` / `Pil Höger` | Välj väg i nästa korsning (3D-världen) |
 | `Esc` | Stäng öppna dialogfönster |
 
 ---

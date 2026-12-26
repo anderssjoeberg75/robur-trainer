@@ -1172,4 +1172,13 @@ export const BUILT_IN_WORKOUTS = [
       { type: 'freeride', label: 'Fri körning', durationSec: 2700, powerStartPct: 0.65, powerEndPct: 0.65, freeRide: true },
     ],
   }),
+  finalizeWorkout({
+    id: 'builtin-nordmarken',
+    title: 'Fri körning i Nordmarken',
+    description: 'Upp till 4 timmar fri körning. Med 3D-världen på följer KICKR vägens lutning. Avsluta när du vill.',
+    source: 'library',
+    rawBlocks: [
+      { type: 'freeride', label: 'Fri körning', durationSec: 14400, powerStartPct: 0.65, powerEndPct: 0.65, freeRide: true },
+    ],
+  }),
 ];

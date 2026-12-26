@@ -146,6 +146,12 @@
 
     <!-- VIEW 2: LIVE ERG & RESISTANCE COCKPIT -->
     <section id="view-cockpit" class="view-pane">
+      <div id="world-stage" class="world-stage hidden" data-state="loading">
+        <div class="world-loading" role="status">
+          <strong>Nordmarken</strong>
+          <span id="world-loading-text">Laddar 3D-världen…</span>
+        </div>
+      </div>
       <div class="cockpit-header-strip">
         <div>
           <span id="ck-zone-badge" class="zone-pill">SWEET SPOT</span>
@@ -161,6 +167,20 @@
           <button id="btn-start-pause" class="btn btn-primary btn-lg" type="button">▶ Starta pass</button>
           <button id="btn-skip-block" class="btn btn-secondary" type="button">⏭ Nästa block</button>
           <button id="btn-finish-ride" class="btn btn-danger" type="button">⏹ Avsluta & Spara</button>
+        </div>
+      </div>
+
+      <div class="world-bar">
+        <button id="btn-world-toggle" class="btn btn-secondary btn-sm" type="button" aria-pressed="false">3D-värld: AV</button>
+        <div id="world-options" class="world-options hidden">
+          <label>Rutt <select id="sel-world-route" class="input-control"></select></label>
+          <label>Grafik
+            <select id="sel-world-quality" class="input-control">
+              <option value="low">Låg</option>
+              <option value="medium">Medel</option>
+              <option value="high">Hög</option>
+            </select>
+          </label>
         </div>
       </div>
 
@@ -235,6 +255,22 @@
         </div>
       </div>
 
+      <div id="world-hud" class="world-hud hidden">
+        <div class="world-card">
+          <div id="world-road" class="world-road">—</div>
+          <div class="world-grade-row">
+            <strong id="world-grade" class="world-grade">0,0 %</strong>
+            <span id="world-elevation">0 m ö.h.</span>
+          </div>
+          <div class="world-sub"><span id="world-left"></span><span id="world-bend"></span></div>
+        </div>
+        <div id="world-junction" class="world-junction hidden" role="group" aria-labelledby="world-junction-title">
+          <div><strong id="world-junction-title"></strong> <span class="muted-sm">Välj med ← →</span></div>
+          <div id="world-junction-options" class="turn-row"></div>
+        </div>
+        <canvas id="world-map" class="world-map" width="380" height="194" role="img" aria-label="Karta över Nordmarken"></canvas>
+      </div>
+
       <div class="chart-panel">
         <div class="chart-legend">
           <span><strong>Effektprofil & Live-telemetri</strong></span>
@@ -265,6 +301,11 @@
           <span id="ck-res-readout" class="readout-pill">25%</span>
           <button class="btn btn-secondary btn-sm" data-res="1" type="button">+1%</button>
           <button class="btn btn-secondary btn-sm" data-res="5" type="button">+5%</button>
+        </div>
+
+        <div id="road-controls-group" class="control-cluster hidden">
+          <span id="road-controls-label" class="cluster-label">KICKR följer vägens lutning</span>
+          <span id="road-grade-readout" class="readout-pill">0,0 %</span>
         </div>
 
         <div class="upcoming-blocks-strip" id="ck-upcoming-strip"></div>

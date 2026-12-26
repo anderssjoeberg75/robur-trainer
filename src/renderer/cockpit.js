@@ -16,6 +16,14 @@ import {
   syncMainRideActiveFlag,
 } from './state.js';
 import { switchView } from './views.js';
+import {
+  formatGrade,
+  getWorldRide,
+  isWorldOn,
+  refreshWorldUi,
+  resetWorldRide,
+  rideWorldSecond,
+} from './world.js';
 
 /* ---------- Live Cockpit ---------- */
 export function loadWorkoutIntoCockpit(workout, initialMode = 'erg', { confirmIfActive = true } = {}) {
@@ -48,6 +56,7 @@ export function loadWorkoutIntoCockpit(workout, initialMode = 'erg', { confirmIf
   }
   state.recentWatts = [];
   state.maxSessionHr = 0;
+  resetWorldRide();
 
   $('ck-workout-title').textContent = workout.title;
   $('ck-zone-badge').textContent = workout.primaryZoneLabel;
@@ -75,7 +84,13 @@ export function updateControlModeUi() {
   $('btn-mode-res').disabled = readOnlyPowerMeter;
 
   $('erg-controls-group').classList.toggle('hidden', !isErg);
-  $('res-controls-group').classList.toggle('hidden', isErg);
+  $('res-controls-group').classList.toggle('hidden', isErg || isWorldOn());
+  $('road-controls-group').classList.toggle('hidden', isErg || !isWorldOn());
+  $('view-cockpit').classList.toggle('free-riding', !isErg);
+  $('btn-mode-res').textContent = isWorldOn() ? 'Fri körning (Vägens lutning)' : 'Fri körning (Motstånd)';
+  $('road-controls-label').textContent = readOnlyPowerMeter
+    ? 'Wattmätaren kan inte styras. Växla själv i backarna.'
+    : 'KICKR följer vägens lutning';
   $('ck-bias-readout').textContent = readOnlyPowerMeter
     ? 'Ej styrbar'
     : `${st.intensityBiasPct}%`;
@@ -100,6 +115,12 @@ export async function applyTrainerSetpoint() {
     if (isSimRide) state.simulator.setErgWatts(st.targetErgWatts);
     if (canControlHardware) {
       await state.ble.setErgTargetWatts(st.targetErgWatts).catch(() => {});
+    }
+  } else if (isWorldOn()) {
+    const grade = getWorldRide().trainerGradePct;
+    if (isSimRide) state.simulator.setRoadGrade(grade);
+    if (canControlHardware) {
+      await state.ble.setRoadGradePercent(grade).catch(() => {});
     }
   } else {
     if (isSimRide) {
@@ -249,7 +270,7 @@ export function startTickLoop() {
 
     for (let i = 0; i < ticks; i++) {
       if (state.engine.getState().status !== 'running') break;
-      latestSample = collectCurrentSample(nextState.rideSource || 'hardware');
+      latestSample = rideWorldSecond(collectCurrentSample(nextState.rideSource || 'hardware'));
 
       state.recentWatts.push(latestSample.powerWatts || 0);
       if (state.recentWatts.length > 3) state.recentWatts.shift();
@@ -302,7 +323,11 @@ export function refreshCockpitUi(latestSample = state.liveSensor) {
   $('ck-live-watts').textContent = String(watts);
   $('ck-3s-watts').textContent = `${avg3s} W`;
   $('ck-target-watts').textContent =
-    st.targetErgWatts != null ? `${st.targetErgWatts} W` : `Motstånd ${st.manualResistancePct}%`;
+    st.targetErgWatts != null
+      ? `${st.targetErgWatts} W`
+      : isWorldOn()
+        ? `Lutning ${formatGrade(getWorldRide().trainerGradePct)}`
+        : `Motstånd ${st.manualResistancePct}%`;
 
   const pz = classifyPowerZone(watts / ftp);
   $('ck-power-zone-pill').textContent = pz.label;
@@ -358,6 +383,7 @@ export function refreshCockpitUi(latestSample = state.liveSensor) {
       strip.appendChild(chip);
     });
 
+  refreshWorldUi();
   drawCockpitCanvas();
 }
 
@@ -365,6 +391,10 @@ export function drawCockpitCanvas() {
   const canvas = $('cockpit-canvas');
   if (!canvas || !state.selectedWorkout) return;
   const ctx = canvas.getContext('2d');
+  const height = isWorldOn() ? 120 : 290; // A low strip leaves the view to the 3D world
+  const width = (isWorldOn() && canvas.clientWidth) || 1240;
+  if (canvas.height !== height) canvas.height = height;
+  if (canvas.width !== width) canvas.width = width;
   const W = canvas.width;
   const H = canvas.height;
   ctx.clearRect(0, 0, W, H);

@@ -67,6 +67,7 @@ import {
   resetRoburLoginForm,
   switchView,
 } from './views.js';
+import { initWorld, isWorldOn, turnInWorld } from './world.js';
 
 /* ---------- Crash-Recovery Checkpoint Banner (#12, #46) ---------- */
 async function checkPendingRideCheckpoint() {
@@ -608,6 +609,14 @@ function wireEvents() {
     } else if (action === 'toggle_pause') {
       e.preventDefault();
       startOrPauseSession();
+    } else if (action === 'turn_left' || action === 'turn_right') {
+      turnInWorld(action === 'turn_left' ? -1 : 1);
+    } else if (
+      (action === 'increase' || action === 'decrease') &&
+      isWorldOn() &&
+      state.engine?.getState().effectiveMode === 'resistance'
+    ) {
+      e.preventDefault(); // The road decides the load
     } else if (action === 'increase' && state.engine) {
       e.preventDefault();
       if (state.engine.getState().effectiveMode === 'erg') state.engine.adjustIntensityBias(1);
@@ -655,6 +664,13 @@ async function loadInitialData() {
   renderLibraryViews();
   loadWorkoutIntoCockpit(state.selectedWorkout, 'erg', { confirmIfActive: false });
   switchView('library');
+  initWorld({
+    onModeChange: () => {
+      updateControlModeUi();
+      void applyTrainerSetpoint();
+      refreshCockpitUi();
+    },
+  });
 
   await load('historik', renderHistoryList());
   await load('avbrutet pass', checkPendingRideCheckpoint());
