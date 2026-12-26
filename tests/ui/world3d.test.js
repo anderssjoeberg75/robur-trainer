@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { openApp } from './harness.js';
 
-const ON = { enabled: true, quality: 'low', routeId: 'alpe-tur' };
+const ON = { enabled: true, quality: 'low', routeId: 'stortoppen-tur' };
 let page;
 let pageErrors;
 let requests;

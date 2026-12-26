@@ -305,8 +305,8 @@ function legsVia(...places) {
 
 const TOURS = [
   {
-    id: 'alpe-tur',
-    name: "Stortoppen — Alpe d'Huez och nedfarten på Kalfjällsvägen",
+    id: 'stortoppen-tur',
+    name: 'Stortoppen och nedfarten på Kalfjällsvägen',
     legs: legsVia('Fjällkorset', 'Stortoppen', 'r6:Skogsåsen'),
   },
   {
@@ -336,7 +336,7 @@ export const ROUTE_PRESETS = [
   })),
 ].map((p) => ({ ...p, km: p.legs.reduce((sum, l) => sum + l.section.lengthM, 0) / 1000 }));
 
-export const DEFAULT_ROUTE_ID = 'alpe-tur';
+export const DEFAULT_ROUTE_ID = 'stortoppen-tur';
 
 /* ---------- The rider on the roads ---------- */
 

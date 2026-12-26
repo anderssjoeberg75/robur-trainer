@@ -194,7 +194,7 @@ for (let i = 0; i < posAttr.count; i++) {
   } else if (elevM < 320) {
     tmpCol.copy(cMeadow).lerp(cForest, (elevM - 12) / 308);
   } else if (elevM < 1150) {
-    // Rich green mountain forest & sunny alpine slopes (like July Alpe d'Huez)
+    // Rich green Nordic mountain forest & sunny alpine slopes along Stortoppen
     tmpCol.copy(cForest).lerp(cMeadow, ((elevM - 320) / 830) * 0.55);
   } else if (elevM < 1520) {
     // High alpine pasture transitioning to sunlit mountain grass & rock
@@ -467,7 +467,7 @@ const crownInst = new THREE.InstancedMesh(
   MAX_TREES
 );
 
-// Deciduous / broadleaf alpine trees (like lower/mid Alpe d'Huez)
+// Deciduous / broadleaf Nordic birch & alpine trees (lower/mid Stortoppen)
 const MAX_DECID = 900;
 const decidCrownGeo = new THREE.DodecahedronGeometry(2.1, 0);
 decidCrownGeo.translate(0, 4.0, 0);
@@ -518,7 +518,7 @@ for (let attempt = 0; attempt < 13000 && treeCount < MAX_TREES - 550; attempt++)
   }
 }
 
-// Dense Alpe d'Huez mountainside vegetation right alongside the 21 switchbacks (740 m -> 1 620 m)
+// Dense Stortoppen mountainside vegetation right alongside the 21 switchbacks (740 m -> 1 620 m)
 const alpeRef = NORDMARKEN_ROUTES.find((r) => r.id === 'r7');
 for (let attempt = 0; attempt < 2600 && (treeCount < MAX_TREES || decidCount < MAX_DECID); attempt++) {
   const p = sampleRoad3D(alpeRef, rand() * alpeRef.km * 0.86);
@@ -843,7 +843,7 @@ function addSkiLiftPylon(mx, my) {
   scene.add(g);
 }
 
-// 6. Fjällkorset / Bourg-d'Oisans (Kurva 21 base town, 740 m)
+// 6. Fjällkorset (Kurva 21 base town, 740 m)
 const baseAlpeVillage = [
   [616, 136, 1.0, 0.2, 1, 0x9a3412], [612, 148, 1.1, -0.3, 2, 0x334155],
   [622, 156, 0.95, 0.4, 1, 0x9a3412], [636, 158, 0.95, -0.2, 1, 0x334155],
@@ -853,12 +853,12 @@ for (const [mx, my, s, r, st, rc] of baseAlpeVillage) {
   addSavoyardChalet(mx, my, { scale: s, rotY: r, stories: st, roofColor: rc });
 }
 
-// 6b. La Garde village (Kurva 16-15, ~1 070 m)
+// 6b. Fjällgården (Kurva 16-15 hillside village, ~1 070 m)
 addSavoyardChalet(706, 120, { scale: 0.9, rotY: 0.3, stories: 1, roofColor: 0x9a3412 });
 addSavoyardChalet(714, 114, { scale: 0.85, rotY: -0.2, stories: 1, roofColor: 0x334155 });
 addSavoyardChalet(698, 128, { scale: 0.85, rotY: 0.5, stories: 1, roofColor: 0x9a3412 });
 
-// 7. Huez-byn (Kurva 7-6 village on Alpe d'Huez, ~1 540 m — authentic church + Savoyard chalets)
+// 7. Fjällbyn (Kurva 7-6 mountain village on Stortoppen, ~1 540 m — chapel + Nordic mountain lodges)
 addChurch(704, 66, 0.25);
 const huezVillage = [
   [712, 58, 0.95, 0.2, 2, 0x334155], [700, 74, 0.9, -0.3, 1, 0x9a3412],
@@ -872,7 +872,7 @@ for (const [mx, my, s, r, st, rc] of huezVillage) {
 // 8. Fjällsjön Alpine Waffle Hut (on Kalfjällsvägen)
 addAlpineLodge(604, 40, -0.25);
 
-// 9. Alpe d'Huez Ski Resort & Summit Village (Kurva 3 -> 1 & 1 860 m) + Ski-Lift Pylons
+// 9. Stortoppen Fjällstation & Summit Village (Kurva 3 -> 1 & 1 860 m) + Ski-Lift Pylons
 addAlpineLodge(772, 34, 0.35);
 const resortChalets = [
   [764, 24, 1.05, -0.2, 2, 0x334155], [776, 42, 1.0, 0.4, 2, 0x451a03],

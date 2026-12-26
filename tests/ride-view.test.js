@@ -70,8 +70,8 @@ describe('Graphics settings', () => {
 
   it('ignores damaged stored settings', () => {
     const fallback = { enabled: false, quality: 'low' };
-    expect(sanitizeWorldSettings(null, fallback)).toEqual({ ...fallback, routeId: 'alpe-tur' });
-    expect(sanitizeWorldSettings({ enabled: 'x', quality: 'ultra', routeId: 'nope' }, fallback)).toEqual({ ...fallback, routeId: 'alpe-tur' });
+    expect(sanitizeWorldSettings(null, fallback)).toEqual({ ...fallback, routeId: 'stortoppen-tur' });
+    expect(sanitizeWorldSettings({ enabled: 'x', quality: 'ultra', routeId: 'nope' }, fallback)).toEqual({ ...fallback, routeId: 'stortoppen-tur' });
     expect(sanitizeWorldSettings({ enabled: true, quality: 'medium', routeId: 'r4' }, fallback)).toEqual({ enabled: true, quality: 'medium', routeId: 'r4' });
   });
 });

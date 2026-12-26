@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { NORDMARKEN_ROUTES } from '../src/core/nordmarken-data.js';
+import { NordmarkenGround } from '../src/core/nordmarken-ground.js';
 import {
   HEIGHT_FACTOR,
   JUNCTION_NOTICE_M,
@@ -197,5 +198,18 @@ describe('Junctions are level', () => {
         }
       }
     }
+  });
+});
+
+describe('Place names in the app', () => {
+  it('are Nordic everywhere the rider can see them', () => {
+    const foreign = /alpe|huez|la\s*garde|oisans/i;
+    const places = new NordmarkenGround().buildings().map((b) => b.place);
+    const roads = SECTIONS.map((s) => s.name);
+    for (const name of [...ROUTE_PRESETS.map((r) => r.name), ...roads, ...NODES.map((n) => n.name), ...places]) {
+      expect(name).not.toMatch(foreign);
+    }
+    expect(places).toContain('Fjällgården');
+    expect(places).toContain('Fjällbyn');
   });
 });

@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.json': 'application/json', '.jpg': 'image/jpeg', '.png': 'image/png', '.wasm': 'application/wasm', '.mp4': 'video/mp4', '.glb': 'model/gltf-binary' };
 const START = `<!doctype html><html lang="sv"><meta charset="utf-8"><title>RoburIndoorCycling 3D</title><style>body{font:18px/1.6 system-ui;max-width:640px;margin:48px auto;padding:0 20px}</style>
-<h1>RoburIndoorCycling 3D</h1><ul><li><a href="/nordmarken/"><strong>Nordmarken 3D (145,3 km)</strong></a> (ny 3D-värld med fjord, sjö, Stortoppen Alpe d'Huez &amp; 29,5 km Kalfjällsnedfart)</li>
+<h1>RoburIndoorCycling 3D</h1><ul><li><a href="/nordmarken/"><strong>Nordmarken 3D (145,3 km)</strong></a> (ny 3D-värld med fjord, sjö, Stortoppen 21 kurvor &amp; 29,5 km Kalfjällsnedfart)</li>
 <li><a href="/prototyp/">Körbar prototyp</a> (enkel stil, watt och FPS-mätare)</li>
 <li>Realistisk scen, stillbild: <a href="/varld/?s=60&cam=back">skogsväg</a>, <a href="/varld/?s=1500&cam=side">närbild</a>, <a href="/varld/?s=2280&cam=high">sjö</a>, <a href="/varld/?s=1230&cam=back&light=1">solnedgång</a>, <a href="/varld/?s=4480&cam=pov&light=2">disig morgon</a></li>
 <li><a href="/varld/studio.html?a=1.2&d=4&st=1&ph=1.6">Cykliststudio</a></li></ul>`;

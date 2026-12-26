@@ -549,9 +549,9 @@ const VILLAGES = [
       ['chalet', -90, -28], ['chalet', -86, 38, 2], ['chalet', 10, -52],
     ],
   },
-  { place: 'La Garde', at: [692, 118], list: [['chalet', 40, 10], ['chalet', 36, 46], ['chalet', -10, -44], ['chalet', -52, 40]] },
+  { place: 'Fjällgården', at: [692, 118], list: [['chalet', 40, 10], ['chalet', 36, 46], ['chalet', -10, -44], ['chalet', -52, 40]] },
   {
-    place: 'Huez-byn',
+    place: 'Fjällbyn',
     at: [722, 64],
     list: [
       ['church', -44, 20], ['chalet', 30, 30, 2], ['chalet', -34, -30], ['chalet', 24, -34],

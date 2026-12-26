@@ -20,7 +20,7 @@ describe('Riding through the 3D world second by second', () => {
   });
 
   it('climbs Stortoppen slowly and rolls down Kalfjällsvägen without pedalling', () => {
-    const ride = new WorldRide('alpe-tur');
+    const ride = new WorldRide('stortoppen-tur');
     expect(run(ride, 120).speedKmh).toBeLessThan(14);
     ride.nav.advance(13800 + 3000 - ride.nav.odoM);
     expect(ride.nav.leg.section.roadId).toBe('r6');
@@ -45,7 +45,7 @@ describe('Riding through the 3D world second by second', () => {
 
   it('gets going from a standstill on the steep start of Stortoppen, also with few watts', () => {
     for (const watts of [60, 100, 180, 300]) {
-      const ride = new WorldRide('alpe-tur');
+      const ride = new WorldRide('stortoppen-tur');
       const first = ride.tick({ watts, weightKg: 78 }).speedKmh;
       expect(first).toBeGreaterThan(0.2);
       expect(first).toBeLessThan(5); // No explosive start either

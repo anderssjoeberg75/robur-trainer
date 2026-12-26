@@ -123,14 +123,14 @@ function addSign(scene, ground, p, side, map, { width = 1.5, height = 0.95, top 
 }
 
 function addSigns(scene, ground) {
-  const alpe = SECTIONS.find((s) => s.roadId === 'r7');
-  for (const b of alpe.bends) {
-    const p = sampleSection(alpe, Math.max(30, b.distM - 45));
-    const elev = Math.round(sampleSection(alpe, b.distM).elevM);
+  const climb = SECTIONS.find((s) => s.roadId === 'r7');
+  for (const b of climb.bends) {
+    const p = sampleSection(climb, Math.max(30, b.distM - 45));
+    const elev = Math.round(sampleSection(climb, b.distM).elevM);
     addSign(scene, ground, p, 5.2, signTexture(String(b.number), `${elev} m ö.h.`, { back: '#7a3b1d' }));
   }
   // Finish arch at the summit
-  const top = sampleSection(alpe, alpe.lengthM - 12);
+  const top = sampleSection(climb, climb.lengthM - 12);
   const red = new THREE.MeshStandardMaterial({ color: '#c62f2a', roughness: 0.6 });
   const arch = new THREE.Group();
   for (const e of [-1, 1]) {

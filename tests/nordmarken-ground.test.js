@@ -122,10 +122,10 @@ describe('Buildings', () => {
       expect(kinds.has(k), k).toBe(true);
     }
     expect(buildings.length).toBeGreaterThan(60);
-    for (const place of ['Startbyn', 'Hamnbyn', 'Norra Viken', 'Fjällkorset', 'La Garde', 'Huez-byn', 'Stortoppen']) {
+    for (const place of ['Startbyn', 'Hamnbyn', 'Norra Viken', 'Fjällkorset', 'Fjällgården', 'Fjällbyn', 'Stortoppen']) {
       expect(buildings.filter((b) => b.place === place).length, place).toBeGreaterThanOrEqual(3);
     }
-    expect(buildings.filter((b) => b.kind === 'church').map((b) => b.place)).toContain('Huez-byn');
+    expect(buildings.filter((b) => b.kind === 'church').map((b) => b.place)).toContain('Fjällbyn');
   });
 
   it('never floats: the floor meets the ground and the foundation reaches below it', () => {
