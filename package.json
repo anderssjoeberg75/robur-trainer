@@ -71,6 +71,8 @@
     "electron": "^45.8.2",
     "electron-builder": "^26.18.0",
     "playwright-core": "^1.66.1",
+    "rolldown": "1.6.0",
+    "three": "0.180.0",
     "vitest": "^5.1.2"
   },
   "overrides": {

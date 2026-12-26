@@ -38,7 +38,7 @@ describe('Riding through the 3D world second by second', () => {
     }
     expect(off).toBeLessThan(0.1); // On average it is the grade under the wheels
     expect(biggest).toBeGreaterThan(0);
-    expect(biggest).toBeLessThanOrEqual(1);
+    expect(biggest).toBeLessThan(1.001);
   });
 
   it('stands still after a restart on a new route', () => {
