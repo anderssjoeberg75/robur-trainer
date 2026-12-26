@@ -7,7 +7,7 @@ import {
   findClearBuildingPosition,
   sampleRoad3D,
   terrainHeightAt,
-} from '../3d/nordmarken/nordmarken-data.js';
+} from '../src/core/nordmarken-data.js';
 
 describe('Nordmarken 3D World Data & Terrain Model (145.3 km)', () => {
   it('defines 10 interconnected roads totaling 145.3 km including Alpe d Huez Stortoppen and 29.5 km Kalfjällsvägen', () => {

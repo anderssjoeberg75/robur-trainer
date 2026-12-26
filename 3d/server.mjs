@@ -17,9 +17,11 @@ export const start = port => new Promise((ok, fail) => {
     let name;
     try { name = decodeURIComponent(new URL(req.url, 'http://localhost').pathname); } catch { res.writeHead(400).end(); return; }
     if (name === '/') { res.writeHead(200, { 'Content-Type': TYPES['.html'] }).end(START); return; }
-    let file = path.join(ROOT, name);
+    // Kartdatan delas med appen, resten av projektet serveras inte
+    let file = name === '/src/core/nordmarken-data.js' ? path.join(ROOT, '..', name) : path.join(ROOT, name);
+    const shared = file === path.join(ROOT, '..', 'src', 'core', 'nordmarken-data.js');
     if (name.endsWith('/')) file = path.join(file, 'index.html');
-    if (!file.startsWith(ROOT + path.sep) || !fs.existsSync(file) || !fs.statSync(file).isFile()) { res.writeHead(404).end('Finns inte'); return; }
+    if ((!shared && !file.startsWith(ROOT + path.sep)) || !fs.existsSync(file) || !fs.statSync(file).isFile()) { res.writeHead(404).end('Finns inte'); return; }
     res.writeHead(200, { 'Content-Type': TYPES[path.extname(file)] || 'application/octet-stream', 'Cache-Control': 'no-cache' });
     fs.createReadStream(file).pipe(res);
   });

@@ -59,6 +59,7 @@ export class BleHardwareManager {
     this._lastHrMs = 0;
     this._lastSentErgWatts = null;
     this._lastSentResistancePct = null;
+    this._lastSentGradePct = null;
     this._consecutiveControlFailures = 0;
     this._manualDisconnect = false;
     this._reconnectTimer = null;
@@ -140,6 +141,7 @@ export class BleHardwareManager {
     this._controlGen += 1;
     this._lastSentErgWatts = null;
     this._lastSentResistancePct = null;
+    this._lastSentGradePct = null;
     this._prevCrankSample = null;
     this._lastCrankAdvanceMs = 0;
     this.controlChar = null;
@@ -197,6 +199,7 @@ export class BleHardwareManager {
                 if (bytes[2] === 0x04) {
                   this._lastSentErgWatts = null; // temporary failure: retry next tick (#103)
                   this._lastSentResistancePct = null;
+                  this._lastSentGradePct = null;
                 }
                 if (this._rejectedCommands === 3 || bytes[2] === 0x02) {
                   this._warnRejected(bytes[1]);
@@ -208,6 +211,7 @@ export class BleHardwareManager {
               this._controlGen += 1;
               this._lastSentErgWatts = null;
               this._lastSentResistancePct = null;
+              this._lastSentGradePct = null;
               // The control request (0x00) or Start (0x07) itself was denied: retrying at once
               // would answer every denial with two new commands (#65).
               if (bytes[1] === 0x00 || bytes[1] === 0x07) {
@@ -407,6 +411,7 @@ export class BleHardwareManager {
       this.trainerProtocol = null;
       this._lastSentErgWatts = null;
       this._lastSentResistancePct = null;
+      this._lastSentGradePct = null;
       this.liveTelemetry.powerWatts = 0;
       this.liveTelemetry.cadenceRpm = 0;
       this.liveTelemetry.speedKmh = 0;
@@ -507,6 +512,7 @@ export class BleHardwareManager {
     const rounded = Math.max(0, Math.round(Number(watts) || 0));
     if (this._lastSentErgWatts === rounded) return;
     this._lastSentResistancePct = null;
+    this._lastSentGradePct = null;
     const gen = this._controlGen;
     const seq = ++this._cmdSeq;
     const isStale = () => seq !== this._cmdSeq;
@@ -538,6 +544,7 @@ export class BleHardwareManager {
     const pct = Math.round(Math.max(0, Math.min(100, Number(percent) || 0)));
     if (this._lastSentResistancePct === pct) return;
     this._lastSentErgWatts = null;
+    this._lastSentGradePct = null;
     const gen = this._controlGen;
     const seq = ++this._cmdSeq;
     const isStale = () => seq !== this._cmdSeq;
@@ -556,10 +563,44 @@ export class BleHardwareManager {
     } catch (err) {
       if (gen === this._controlGen && !isStale()) {
         this._lastSentResistancePct = null;
+        this._lastSentGradePct = null;
       }
       this._consecutiveControlFailures += 1;
       if (this._consecutiveControlFailures === 3) {
         this.onControlWarning('KICKR svarar inte på motståndsstyrning just nu.');
+      }
+      throw err;
+    }
+  }
+
+  /** Free riding in the 3D world: the trainer simulates the grade of the road under the rider. */
+  async setRoadGradePercent(gradePercent) {
+    if (!this.controlChar || !this.canControl) return;
+    const grade = Math.round((Number(gradePercent) || 0) * 10) / 10;
+    if (this._lastSentGradePct === grade) return;
+    if (this.trainerProtocol === 'WAHOO_CPS') {
+      // The older protocol has no grade command here: use the matching resistance step
+      await this.setManualResistancePercent(((grade + 2) / 14) * 100);
+      return;
+    }
+    this._lastSentErgWatts = null;
+    this._lastSentResistancePct = null;
+    const gen = this._controlGen;
+    const seq = ++this._cmdSeq;
+    const isStale = () => seq !== this._cmdSeq;
+
+    try {
+      await this._enqueueControlWrite(
+        encodeFtmsIndoorBikeSimulation({ gradePercent: grade }),
+        isStale
+      );
+      if (gen === this._controlGen && !isStale()) this._lastSentGradePct = grade;
+      this._consecutiveControlFailures = 0;
+    } catch (err) {
+      if (gen === this._controlGen && !isStale()) this._lastSentGradePct = null;
+      this._consecutiveControlFailures += 1;
+      if (this._consecutiveControlFailures === 3) {
+        this.onControlWarning('KICKR svarar inte på lutningsstyrning just nu.');
       }
       throw err;
     }
@@ -570,6 +611,7 @@ export class BleHardwareManager {
     this._controlGen += 1;
     this._lastSentErgWatts = null;
     this._lastSentResistancePct = null;
+    this._lastSentGradePct = null;
     if (!this.controlChar || !this.canControl) return;
     try {
       if (this.trainerProtocol === 'FTMS') {
