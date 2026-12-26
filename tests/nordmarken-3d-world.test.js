@@ -89,4 +89,20 @@ describe('Nordmarken 3D World Data & Terrain Model (145.3 km)', () => {
       expect(r.width).toBeGreaterThan(0);
     }
   });
+
+  it('uses authentic Nordic place names throughout the climb and road network without French names', () => {
+    const frenchPattern = /alpe\s*d['’]?huez|la\s*garde|huez-byn|bourg-d['’]?oisans/i;
+    for (const route of NORDMARKEN_ROUTES) {
+      expect(route.name).not.toMatch(frenchPattern);
+      expect(route.desc).not.toMatch(frenchPattern);
+      for (const pt of route.pts) {
+        if (pt[3]) expect(pt[3]).not.toMatch(frenchPattern);
+      }
+    }
+
+    const stortoppen = NORDMARKEN_ROUTES.find((r) => r.id === 'r7');
+    const labels = stortoppen.pts.map((p) => p[3] || '');
+    expect(labels.some((l) => l.includes('Fjällgården'))).toBe(true);
+    expect(labels.some((l) => l.includes('Fjällbyn'))).toBe(true);
+  });
 });
