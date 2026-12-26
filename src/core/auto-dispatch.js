@@ -86,7 +86,7 @@ export async function dispatchCompletedWorkout({
     onStravaState({ status: 'sending' });
     try {
       const tcxXml = exportSessionTcx(completedRide);
-      const description = `RoburTrainer (Wahoo KICKR) • NP ${summary.normalizedPowerWatts} W • Snitt ${summary.avgPowerWatts} W • TSS ${summary.tss}${summary.avgHrBpm ? ` • Snittpuls ${summary.avgHrBpm} bpm` : ''}`;
+      const description = `RoburIndoorCycling (Wahoo KICKR) • NP ${summary.normalizedPowerWatts} W • Snitt ${summary.avgPowerWatts} W • TSS ${summary.tss}${summary.avgHrBpm ? ` • Snittpuls ${summary.avgHrBpm} bpm` : ''}`;
       const data = await uploadStravaFn({
         tcxXml,
         name: workoutTitle,

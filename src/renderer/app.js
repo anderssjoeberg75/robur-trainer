@@ -93,10 +93,10 @@ async function initApp() {
   $('btn-install-pwa')?.addEventListener('click', async () => {
     const res = await pwaCtrl.promptInstall();
     if (res.outcome === 'accepted') {
-      showToast('RoburTrainer installerades som skrivbordsapp!');
+      showToast('RoburIndoorCycling installerades som skrivbordsapp!');
     } else if (res.outcome === 'manual_instructions') {
       showToast(
-        'Klicka på app-ikonen längst till höger i adressfältet i Edge eller Chrome ("Installera RoburTrainer") för att lägga till på Skrivbordet & Start-menyn.'
+        'Klicka på app-ikonen längst till höger i adressfältet i Edge eller Chrome ("Installera RoburIndoorCycling") för att lägga till på Skrivbordet & Start-menyn.'
       );
     }
   });
@@ -643,7 +643,7 @@ async function loadInitialData() {
 async function showUpdateBannerIfNeeded() {
   const update = await window.roburDesktop.checkForUpdate().catch(() => null);
   if (!update?.version) return;
-  $('update-banner-text').textContent = `RoburTrainer ${update.version} finns att hämta.`;
+  $('update-banner-text').textContent = `RoburIndoorCycling ${update.version} finns att hämta.`;
   $('update-banner').classList.remove('hidden');
 }
 

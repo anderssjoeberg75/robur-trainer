@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="sv"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>RoburTrainer 3D-prototyp</title>
+<title>RoburIndoorCycling 3D-prototyp</title>
 <style>
 :root{color-scheme:dark;--ink:#f8fafc;--mut:#c3cede;--bg:rgba(11,16,27,.74);--acc:#f97316}
 *{box-sizing:border-box;min-width:0}
@@ -29,7 +29,7 @@ body.clean #dock,body.clean #perf{display:none}
 @media(max-width:820px){#stats{left:8px;top:8px;right:8px;padding:8px 0;justify-content:space-between}#stats div{padding:0 9px;min-width:0}#stats b{font-size:21px}#stats #w{font-size:27px}#perf{top:84px;right:8px}#dock{left:8px;right:8px;bottom:8px;padding:10px}#prof{height:44px}#ctl{gap:6px 10px}.x{display:none!important}}
 </style></head><body>
 <canvas id="c" aria-label="3D-vy av en cyklist på en landsväg"></canvas>
-<div id="load"><h1>RoburTrainer 3D-prototyp</h1><p id="msg">Bygger världen …</p></div>
+<div id="load"><h1>RoburIndoorCycling 3D-prototyp</h1><p id="msg">Bygger världen …</p></div>
 <div class="ui" id="stats"><div><b id="w">0</b><span>watt</span></div><div><b id="v">0</b><span>km/h</span></div><div><b id="g">0</b><span>% lutning</span></div><div><b id="cad">0</b><span>rpm</span></div><div class="x"><b id="d">0</b><span>km</span></div></div>
 <div class="ui" id="perf"><b id="fps">–</b> bilder/s<br><span id="low"></span><br><span id="res"></span></div>
 <div class="ui" id="dock"><canvas id="prof" aria-label="Banprofil, klicka för att hoppa"></canvas>

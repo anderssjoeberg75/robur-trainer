@@ -118,6 +118,8 @@ describe('PWA Static Bundle, Microsoft Store AppX & Smart App Control Signing Pi
     expect(pkg.scripts['build:pwa']).toBeTruthy();
     expect(pkg.scripts['start:pwa']).toBeTruthy();
     expect(pkg.scripts['dist:store']).toBeTruthy();
+    expect(pkg.build?.appx?.displayName).toBe('RoburIndoorCycling');
+    expect(pkg.build?.appx?.applicationId).toBe('RoburIndoorCycling');
     expect(pkg.build?.appx?.identityName).toBe('AnderESjberg.RoburTrainer');
     expect(pkg.build?.appx?.publisher).toBe('CN=85CBC849-A8C8-425F-9995-57C2C992522D');
     expect(pkg.build?.appx?.publisherDisplayName).toBe('Ander E Sjöberg');

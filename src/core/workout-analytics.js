@@ -219,7 +219,7 @@ export function formatRoburActivityPayload({
   clientActivityId = null,
 }) {
   const lines = [
-    `[RoburTrainer • Wahoo KICKR] ${workoutTitle}`,
+    `[RoburIndoorCycling • Wahoo KICKR] ${workoutTitle}`,
     `Effekt: Snitt ${summary.avgPowerWatts} W | NP ${summary.normalizedPowerWatts} W | Max ${summary.maxPowerWatts} W | IF ${summary.intensityFactor} | Load/TSS ${summary.tss} | Arbete ${summary.workKj} kJ`,
   ];
 
@@ -280,7 +280,7 @@ export function formatRoburActivityPayload({
     calories: summary.caloriesKcal,
     rpe: Math.max(1, Math.min(10, Math.round(Number(rpe) || 7))),
     notes,
-    source: 'RoburTrainer',
+    source: 'RoburIndoorCycling',
     ...(clientActivityId && /^[A-Za-z0-9._:-]{1,64}$/.test(String(clientActivityId))
       ? { client_activity_id: String(clientActivityId) }
       : {}),
@@ -315,7 +315,7 @@ function escapeXml(str) {
 export function exportSessionTcx({
   summary,
   samples = [],
-  workoutTitle = 'RoburTrainer Ride',
+  workoutTitle = 'RoburIndoorCycling Ride',
   startedAtIso = new Date().toISOString(),
 }) {
   const startMs = Date.parse(startedAtIso) || Date.now();

@@ -11,7 +11,11 @@ const ALLOWED_COOKIE_NAMES = new Set(['healthchat_session', 'session_token', 'hc
 // RFC 6265 cookie-octets: no control characters, whitespace, quotes, commas, semicolons or backslashes
 const COOKIE_VALUE_RE = /^[\x21\x23-\x2b\x2d-\x3a\x3c-\x5b\x5d-\x7e]+$/;
 const PRIMARY_SESSION_NAMES = new Set(['healthchat_session', 'session_token']);
-export const AUTO_LOGIN_KEY_NAME = 'RoburTrainer (Auto-inloggning)';
+export const AUTO_LOGIN_KEY_NAME = 'RoburIndoorCycling (Auto-inloggning)';
+const LEGACY_AUTO_LOGIN_KEY_NAMES = new Set([
+  AUTO_LOGIN_KEY_NAME,
+  'RoburTrainer (Auto-inloggning)',
+]);
 
 export function shouldNotifySessionExpired({ hasPersistentApiKey = false } = {}) {
   return !hasPersistentApiKey;
@@ -329,8 +333,9 @@ export class RoburAuthService {
       if (listRes.ok) {
         const listData = await listRes.json().catch(() => ({}));
         const existing = Array.isArray(listData?.keys) ? listData.keys : [];
+        const namesToClean = new Set([keyName, ...LEGACY_AUTO_LOGIN_KEY_NAMES]);
         for (const k of existing) {
-          if (k && k.name === keyName && k.id) {
+          if (k && namesToClean.has(k.name) && k.id) {
             await this._fetch(
               `${this.origin}/api/v1/external/keys/${encodeURIComponent(String(k.id))}`,
               {

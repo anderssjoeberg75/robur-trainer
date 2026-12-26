@@ -485,7 +485,7 @@ export class AppStorage {
   /** Copies rides, history and custom workouts (never logins) into a new folder. */
   backupTo(parentDir) {
     const stamp = new Date().toISOString().replace(/[:.]/g, '-');
-    const target = path.join(parentDir, `RoburTrainer-backup-${stamp}`);
+    const target = path.join(parentDir, `RoburIndoorCycling-backup-${stamp}`);
     fs.mkdirSync(target); // Fails if it exists, so an older backup is never overwritten
     fs.cpSync(this.ridesDir, path.join(target, 'rides'), {
       recursive: true,
@@ -508,7 +508,7 @@ export class AppStorage {
     };
     const srcRides = path.join(sourceDir, 'rides');
     if (!fs.existsSync(srcRides)) {
-      throw new Error('Mappen är inte en säkerhetskopia från RoburTrainer (undermappen "rides" saknas).');
+      throw new Error('Mappen är inte en säkerhetskopia från RoburIndoorCycling (undermappen "rides" saknas).');
     }
 
     let restored = 0;

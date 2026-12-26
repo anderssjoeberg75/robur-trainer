@@ -20,17 +20,23 @@ describe('Persistent 365-Day Saved Login ("Håll mig inloggad") across Desktop &
           json: async () => ({
             status: 'success',
             keys: [
+              { id: 40, name: 'RoburIndoorCycling (Auto-inloggning)' },
               { id: 41, name: 'RoburTrainer (Auto-inloggning)' },
               { id: 42, name: 'Min egen nyckel' },
             ],
           }),
         };
       }
-      if (String(url).endsWith('/api/v1/external/keys/41') && opts.method === 'DELETE') {
+      if (
+        (String(url).endsWith('/api/v1/external/keys/40') ||
+          String(url).endsWith('/api/v1/external/keys/41')) &&
+        opts.method === 'DELETE'
+      ) {
         return { ok: true, status: 200, json: async () => ({ status: 'success' }) };
       }
       if (String(url).endsWith('/api/v1/external/keys') && opts.method === 'POST') {
         const parsed = JSON.parse(opts.body);
+        expect(parsed.name).toBe('RoburIndoorCycling (Auto-inloggning)');
         expect(parsed.expires_in_days).toBe(365);
         expect(parsed.scopes).toEqual(['read', 'write']);
         expect(parsed.current_password).toBe('CorrectHorseBatteryStaple!');
@@ -61,6 +67,7 @@ describe('Persistent 365-Day Saved Login ("Håll mig inloggad") across Desktop &
       apiKey: 'hck_persistent_365_day_token_abcdef123456',
       keyId: 99,
     });
+    expect(calls.some((c) => c.url.endsWith('/keys/40') && c.method === 'DELETE')).toBe(true);
     expect(calls.some((c) => c.url.endsWith('/keys/41') && c.method === 'DELETE')).toBe(true);
     // Must not delete user's unrelated key 42
     expect(calls.some((c) => c.url.endsWith('/keys/42') && c.method === 'DELETE')).toBe(false);

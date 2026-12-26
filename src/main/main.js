@@ -127,7 +127,7 @@ function createMainWindow() {
     minWidth: 1024,
     minHeight: 700,
     backgroundColor: '#0b101b',
-    title: 'RoburTrainer — Wahoo KICKR • Puls • RoburformaAI • Strava',
+    title: 'RoburIndoorCycling — Wahoo KICKR • Puls • RoburformaAI • Strava',
     icon: fs.existsSync(iconPath) ? iconPath : undefined,
     autoHideMenuBar: true,
     webPreferences: {
@@ -202,7 +202,7 @@ function createMainWindow() {
         cancelId: 0,
         title: 'Pågående träningspass',
         message:
-          'Du har ett pågående träningspass som inte är avslutat och sparat. Vill du verkligen stänga RoburTrainer?',
+          'Du har ett pågående träningspass som inte är avslutat och sparat. Vill du verkligen stänga RoburIndoorCycling?',
       });
       if (choice === 0) {
         event.preventDefault();
@@ -217,7 +217,7 @@ function createMainWindow() {
         cancelId: 0,
         title: 'Passet skickas',
         message:
-          'Ett pass håller på att skickas. Stänger du nu försöker RoburTrainer skicka det igen nästa gång du startar.',
+          'Ett pass håller på att skickas. Stänger du nu försöker RoburIndoorCycling skicka det igen nästa gång du startar.',
       });
       if (choice === 0) {
         event.preventDefault();
@@ -841,7 +841,7 @@ function registerIpcHandlers() {
   });
   handleTrusted('history:restore', async () => {
     const result = await dialog.showOpenDialog(mainWindow, {
-      title: 'Välj mappen med säkerhetskopian (RoburTrainer-backup-…)',
+      title: 'Välj mappen med säkerhetskopian (RoburIndoorCycling-backup-…)',
       properties: ['openDirectory'],
     });
     if (result.canceled || result.filePaths.length === 0) return null;
@@ -888,6 +888,19 @@ function registerIpcHandlers() {
   });
 }
 
+function resolveDesktopDataBaseDir() {
+  const userDataDir = app.getPath('userData');
+  const newDir = path.join(userDataDir, 'robur-indoor-cycling-data');
+  if (fs.existsSync(newDir)) return newDir;
+  const sameRootLegacy = path.join(userDataDir, 'robur-trainer-data');
+  if (fs.existsSync(sameRootLegacy)) return sameRootLegacy;
+  const appDataLegacy = process.env.APPDATA
+    ? path.join(process.env.APPDATA, 'RoburTrainer', 'robur-trainer-data')
+    : '';
+  if (appDataLegacy && fs.existsSync(appDataLegacy)) return appDataLegacy;
+  return newDir;
+}
+
 if (hasSingleInstanceLock) {
   app.whenReady().then(() => {
     lockDownAuthPartitions();
@@ -896,7 +909,7 @@ if (hasSingleInstanceLock) {
     let savedStrava;
     try {
       storage = new AppStorage({
-        baseDir: path.join(app.getPath('userData'), 'robur-trainer-data'),
+        baseDir: resolveDesktopDataBaseDir(),
         cipher: safeStorage,
       });
       // The files are first read here, so a locked file must be caught here too (#62)
@@ -905,7 +918,7 @@ if (hasSingleInstanceLock) {
     } catch (err) {
       dialog.showErrorBox(
         'Kunde inte läsa dina inställningar just nu',
-        `En fil i programmets datamapp är tillfälligt låst av ett annat program (t.ex. antivirus eller säkerhetskopiering).\n\nStäng eventuella låsande program och försök starta RoburTrainer igen.\n\nTeknisk info: ${err?.message || err}`
+        `En fil i programmets datamapp är tillfälligt låst av ett annat program (t.ex. antivirus eller säkerhetskopiering).\n\nStäng eventuella låsande program och försök starta RoburIndoorCycling igen.\n\nTeknisk info: ${err?.message || err}`
       );
       app.exit(1);
       return;
@@ -939,7 +952,7 @@ if (hasSingleInstanceLock) {
     });
   }).catch((err) => {
     // Never keep running without a window: the process would hold the single-instance lock (#62)
-    dialog.showErrorBox('RoburTrainer kunde inte starta', String(err?.message || err));
+    dialog.showErrorBox('RoburIndoorCycling kunde inte starta', String(err?.message || err));
     app.exit(1);
   });
 }

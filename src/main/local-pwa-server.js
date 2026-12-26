@@ -26,9 +26,23 @@ const MIME_TYPES = {
 
 function defaultUserDataDir() {
   if (process.platform === 'win32' && process.env.APPDATA) {
-    return path.join(process.env.APPDATA, 'RoburTrainer', 'robur-trainer-data');
+    const newDir = path.join(
+      process.env.APPDATA,
+      'RoburIndoorCycling',
+      'robur-indoor-cycling-data'
+    );
+    const legacyDir = path.join(
+      process.env.APPDATA,
+      'RoburTrainer',
+      'robur-trainer-data'
+    );
+    if (!fs.existsSync(newDir) && fs.existsSync(legacyDir)) return legacyDir;
+    return newDir;
   }
-  return path.join(os.homedir(), '.robur-trainer-data');
+  const newHome = path.join(os.homedir(), '.robur-indoor-cycling-data');
+  const legacyHome = path.join(os.homedir(), '.robur-trainer-data');
+  if (!fs.existsSync(newHome) && fs.existsSync(legacyHome)) return legacyHome;
+  return newHome;
 }
 
 function readJsonBody(req, maxBytes = 5_242_880) {

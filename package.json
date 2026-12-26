@@ -1,6 +1,6 @@
 {
-  "name": "robur-trainer",
-  "version": "1.5.3",
+  "name": "robur-indoor-cycling",
+  "version": "1.6.0",
   "description": "Fristående Windows- & PWA-app för Wahoo KICKR, Bluetooth-puls, Strava och RoburformaAI",
   "author": "Anders Sjöberg",
   "license": "MIT",
@@ -19,8 +19,8 @@
     "dist:all": "npm run build:pwa && node scripts/build-windows.js --target nsis appx"
   },
   "build": {
-    "appId": "app.roburformaai.roburtrainer",
-    "productName": "RoburTrainer",
+    "appId": "app.roburformaai.roburindoorcycling",
+    "productName": "RoburIndoorCycling",
     "copyright": "Copyright © 2026 RoburformaAI",
     "asar": true,
     "directories": {
@@ -49,17 +49,17 @@
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
-      "shortcutName": "RoburTrainer",
-      "uninstallDisplayName": "RoburTrainer (Wahoo KICKR & RoburformaAI)",
+      "shortcutName": "RoburIndoorCycling",
+      "uninstallDisplayName": "RoburIndoorCycling (Wahoo KICKR & RoburformaAI)",
       "runAfterFinish": true
     },
     "appx": {
       "artifactName": "${productName}-Store-${version}.${ext}",
       "identityName": "AnderESjberg.RoburTrainer",
-      "applicationId": "RoburTrainer",
+      "applicationId": "RoburIndoorCycling",
       "publisher": "CN=85CBC849-A8C8-425F-9995-57C2C992522D",
       "publisherDisplayName": "Ander E Sjöberg",
-      "displayName": "RoburTrainer",
+      "displayName": "RoburIndoorCycling",
       "backgroundColor": "#0b101b",
       "languages": [
         "sv-SE",

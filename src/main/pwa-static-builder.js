@@ -10,7 +10,7 @@ const NODE_ONLY_CORE_FILES = new Set(['strava-client.js']);
 
 /**
  * Builds a self-contained static PWA directory (`dist-pwa/`) ready for GitHub Pages
- * or any HTTPS web host so RoburTrainer installs on any computer via Edge/Chrome
+ * or any HTTPS web host so RoburIndoorCycling installs on any computer via Edge/Chrome
  * without triggering Windows 11 Smart App Control.
  */
 export function buildStaticPwaBundle({

@@ -223,7 +223,7 @@ export class StravaClient {
 
   async uploadTcxActivity({
     tcxXml,
-    name = 'RoburTrainer Pass',
+    name = 'RoburIndoorCycling Pass',
     description = '',
     externalId = `robur-${Date.now()}.tcx`,
   }) {

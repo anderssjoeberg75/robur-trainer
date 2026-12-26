@@ -314,7 +314,7 @@ export function createWebDesktopBridge({
     },
 
     async openReleasesPage() {
-      await bridge.openExternal('https://github.com/anderssjoeberg75/robur-trainer/releases/latest');
+      await bridge.openExternal('https://github.com/anderssjoeberg75/RoburIndoorCycling/releases/latest');
     },
 
     async saveSettings(partial = {}) {
@@ -414,7 +414,7 @@ export function createWebDesktopBridge({
             /Failed to fetch|NetworkError|CORS|Kunde inte nå RoburformaAI/i.test(msg))
         ) {
           throw new Error(
-            'Direkt webbläsarinloggning från github.io blockeras just nu av CORS-skyddet på app.roburformaai.app. Använd Microsoft Store-appen / Starta-RoburTrainer-Webb.cmd (sparas automatiskt i 365 dagar), eller tillåt https://anderssjoeberg75.github.io i ALLOWED_ORIGINS på RoburformaAI-servern.'
+            'Direkt webbläsarinloggning från github.io blockeras just nu av CORS-skyddet på app.roburformaai.app. Använd Microsoft Store-appen / Starta-RoburIndoorCycling-Webb.cmd (sparas automatiskt i 365 dagar), eller tillåt https://anderssjoeberg75.github.io i ALLOWED_ORIGINS på RoburformaAI-servern.'
           );
         }
         throw err;
@@ -448,7 +448,7 @@ export function createWebDesktopBridge({
           body: JSON.stringify({
             email: cleanEmail,
             password,
-            name: 'RoburTrainer PWA (Auto-inloggning)',
+            name: 'RoburIndoorCycling PWA (Auto-inloggning)',
             scopes: ['read', 'write'],
             expires_in_days: 365,
           }),
@@ -503,7 +503,7 @@ export function createWebDesktopBridge({
         body: JSON.stringify({
           mfa_challenge_id: payload.mfaChallengeId,
           code: payload.code,
-          name: 'RoburTrainer PWA (Auto-inloggning)',
+          name: 'RoburIndoorCycling PWA (Auto-inloggning)',
           scopes: ['read', 'write'],
           expires_in_days: 365,
         }),
@@ -653,7 +653,7 @@ export function createWebDesktopBridge({
       return st;
     },
 
-    async uploadStravaTcx({ tcxXml, title = 'RoburTrainer Pass' } = {}) {
+    async uploadStravaTcx({ tcxXml, title = 'RoburIndoorCycling Pass' } = {}) {
       const slug = String(title)
         .toLowerCase()
         .replace(/[^a-z0-9]+/g, '-')
@@ -740,7 +740,7 @@ export function createWebDesktopBridge({
           if (full) rides[item.id] = full;
         }
       }
-      const fileName = sanitizeDownloadFileName('roburtrainer-backup.json');
+      const fileName = sanitizeDownloadFileName('roburindoorcycling-backup.json');
       downloadFileFn({
         fileName,
         content: JSON.stringify({ version: 1, history, customWorkouts, rides }, null, 2),

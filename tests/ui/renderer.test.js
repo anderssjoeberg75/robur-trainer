@@ -267,7 +267,7 @@ describe('Renderer in a real browser', () => {
   it('deletes a ride after confirmation and shows available updates', async () => {
     await open({ ...oldRide({ robur: 'sent' }), update: { version: '9.9.9' } });
     await page.waitForSelector('#update-banner', { state: 'visible' });
-    expect(await text('#update-banner-text')).toContain('9.9.9');
+    expect(await text('#update-banner-text')).toContain('RoburIndoorCycling 9.9.9');
     await page.click('[data-view=analysis]');
     await page.click('[data-hist-delete]');
     await page.waitForFunction(() => /Inga sparade pass/.test(document.querySelector('#history-list').textContent));

@@ -1,4 +1,4 @@
-# 3D-värld för RoburTrainer
+# 3D-värld för RoburIndoorCycling
 
 Här finns allt om 3D-världen: besluten, koden, bilderna och filmerna. **Inget här ingår i appen.** Installationsprogrammet tar bara med `src/`, så mappen påverkar varken appen eller dess storlek.
 

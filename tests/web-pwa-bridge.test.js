@@ -219,7 +219,7 @@ describe('Local Signed Node + Edge PWA Server (Smart App Control compliant)', ()
     const htmlRes = await fetch(`${serverInfo.url}/`);
     expect(htmlRes.status).toBe(200);
     const html = await htmlRes.text();
-    expect(html).toContain('RoburTrainer');
+    expect(html).toContain('RoburIndoorCycling');
 
     // 2. Rejects cross-site POST without X-Robur-Bridge header
     const csrfBlocked = await fetch(`${serverInfo.url}/api/bridge/settings`, {

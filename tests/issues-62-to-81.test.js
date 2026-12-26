@@ -8,7 +8,7 @@ import {
   isWithinPlanWindow,
 } from '../src/core/robur-api-client.js';
 import { RoburAuthService, normalizeUserPayload } from '../src/core/robur-auth-service.js';
-import { findNewerRelease, isNewerVersion } from '../src/core/update-check.js';
+import { RELEASES_PAGE, findNewerRelease, isNewerVersion } from '../src/core/update-check.js';
 import { normalizeRoburPlannedWorkout, parseZwoWorkout } from '../src/core/workout-parser.js';
 import { sanitizeSettingsPatch } from '../src/main/ipc-security.js';
 import { AppStorage } from '../src/main/storage.js';
@@ -338,6 +338,7 @@ describe('Storage (#67, #75, #76, history tools)', () => {
     store.saveCustomWorkout({ id: 'w1', blocks: [{}] });
     store.saveRoburSession({ email: 'a', sessionCookie: 'healthchat_session=x' });
     const backup = store.backupTo(dir);
+    expect(path.basename(backup)).toMatch(/^RoburIndoorCycling-backup-/);
     expect(fs.readdirSync(backup).sort()).toEqual(['custom-workouts.json', 'ride-history.json', 'rides']);
 
     expect(store.deleteRide('ride-1')).toEqual([]);
@@ -355,11 +356,26 @@ describe('Storage (#67, #75, #76, history tools)', () => {
 });
 
 describe('Update check', () => {
-  it('compares versions and stays silent on errors', async () => {
+  it('compares versions, targets RoburIndoorCycling GitHub releases, and stays silent on errors', async () => {
+    expect(RELEASES_PAGE).toBe(
+      'https://github.com/anderssjoeberg75/RoburIndoorCycling/releases/latest'
+    );
     expect(isNewerVersion('v1.10.0', '1.9.9')).toBe(true);
     expect(isNewerVersion('1.5.1', '1.5.1')).toBe(false);
     expect(isNewerVersion('nightly', '1.5.1')).toBe(false);
-    expect(await findNewerRelease('1.5.1', async () => json({ tag_name: 'v1.6.0' }))).toEqual({ version: '1.6.0' });
+    let requestedUrl = '';
+    let requestedUa = '';
+    expect(
+      await findNewerRelease('1.5.1', async (url, opts) => {
+        requestedUrl = String(url);
+        requestedUa = opts?.headers?.['User-Agent'] || '';
+        return json({ tag_name: 'v1.6.0' });
+      })
+    ).toEqual({ version: '1.6.0' });
+    expect(requestedUrl).toBe(
+      'https://api.github.com/repos/anderssjoeberg75/RoburIndoorCycling/releases/latest'
+    );
+    expect(requestedUa).toBe('RoburIndoorCycling');
     expect(await findNewerRelease('1.5.1', async () => json({}, 403))).toBe(null);
     expect(await findNewerRelease('1.5.1', async () => Promise.reject(new Error('x')))).toBe(null);
   });

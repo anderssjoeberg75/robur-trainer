@@ -1,7 +1,7 @@
 {
   "id": "./",
-  "name": "RoburTrainer — Wahoo KICKR • Puls • RoburformaAI • Strava",
-  "short_name": "RoburTrainer",
+  "name": "RoburIndoorCycling — Wahoo KICKR • Puls • RoburformaAI • Strava",
+  "short_name": "RoburIndoorCycling",
   "description": "Installerbar cykeltrainer-app för Wahoo KICKR, Bluetooth-pulsmätning, Strava och RoburformaAI — fungerar på alla datorer utan Smart App Control-blockering.",
   "lang": "sv",
   "start_url": "./",

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'robur-trainer-shell-v1.5.3';
+const CACHE_NAME = 'robur-indoor-cycling-shell-v1.6.0';
 
 const APP_SHELL_ASSETS = [
   './',
@@ -49,7 +49,12 @@ self.addEventListener('activate', (event) => {
       .then((keys) =>
         Promise.all(
           keys
-            .filter((k) => k.startsWith('robur-trainer-shell-') && k !== CACHE_NAME)
+            .filter(
+              (k) =>
+                (k.startsWith('robur-indoor-cycling-shell-') ||
+                  k.startsWith('robur-trainer-shell-')) &&
+                k !== CACHE_NAME
+            )
             .map((k) => caches.delete(k))
         )
       )

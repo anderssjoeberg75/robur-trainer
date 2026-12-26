@@ -75,8 +75,11 @@ describe('Windows Native App Packaging & Desktop Identity', () => {
 
   it('defines electron-builder NSIS Windows installer configuration in package.json', () => {
     const pkg = JSON.parse(fs.readFileSync(path.join(rootDir, 'package.json'), 'utf8'));
+    expect(pkg.name).toBe('robur-indoor-cycling');
+    expect(WINDOWS_APP_ID).toBe('app.roburformaai.roburindoorcycling');
     expect(pkg.build?.appId).toBe(WINDOWS_APP_ID);
-    expect(pkg.build?.productName).toBe('RoburTrainer');
+    expect(pkg.build?.productName).toBe('RoburIndoorCycling');
+    expect(pkg.build?.nsis?.shortcutName).toBe('RoburIndoorCycling');
     expect(pkg.build?.nsis?.createDesktopShortcut).toBe(true);
     expect(pkg.build?.nsis?.createStartMenuShortcut).toBe(true);
   });

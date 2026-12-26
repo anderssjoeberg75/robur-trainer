@@ -1,9 +1,9 @@
-# ⚡ RoburTrainer
+# ⚡ RoburIndoorCycling
 
-[![Test & Build Windows Installer](https://github.com/anderssjoeberg75/robur-trainer/actions/workflows/release-windows.yml/badge.svg)](https://github.com/anderssjoeberg75/robur-trainer/actions/workflows/release-windows.yml)
-[![Latest Release](https://img.shields.io/github/v/release/anderssjoeberg75/robur-trainer?label=Windows%20Setup%20(.exe))](https://github.com/anderssjoeberg75/robur-trainer/releases/latest)
+[![Test & Build Windows Installer](https://github.com/anderssjoeberg75/RoburIndoorCycling/actions/workflows/release-windows.yml/badge.svg)](https://github.com/anderssjoeberg75/RoburIndoorCycling/actions/workflows/release-windows.yml)
+[![Latest Release](https://img.shields.io/github/v/release/anderssjoeberg75/RoburIndoorCycling?label=Windows%20Setup%20(.exe))](https://github.com/anderssjoeberg75/RoburIndoorCycling/releases/latest)
 
-**RoburTrainer** är ett fristående, installerbart **Windows-skrivbordsprogram** för inomhuscykling på **Wahoo KICKR** med **Bluetooth-pulsmätning** — byggt för att vara så enkelt som möjligt att använda:
+**RoburIndoorCycling** är ett fristående, installerbart **Windows-skrivbordsprogram** för inomhuscykling på **Wahoo KICKR** med **Bluetooth-pulsmätning** — byggt för att vara så enkelt som möjligt att använda:
 
 - **Kör helt fristående direkt:** 12 inbyggda cykelpass, **`▶ Kör direkt`** på alla passkort, egen passbyggare och `.ZWO`-import.
 - **Vanlig inloggning till både [RoburformaAI](https://app.roburformaai.app) och [Strava](https://www.strava.com):** Inga API-nycklar, inget Client ID och ingen Client Secret — du loggar bara in med ditt vanliga konto i ett klick.
@@ -44,17 +44,17 @@ Så fort passet avslutas skickas det omedelbart i bakgrunden till **RoburformaAI
 ## 📥 Installation på vilken dator som helst (även med Windows 11 Smart App Control)
 
 ### Alternativ 1: Installera direkt som Webbapp / PWA (0 kr, fungerar på alla datorer utan `.exe`-spärr)
-På Windows 11-datorer med **Smart App Control (*Smart appkontroll*)** blockeras osignerade `.exe`-filer. Med RoburTrainers **PWA-läge** installerar du appen direkt via **Microsoft Edge** eller **Google Chrome** (som är signerade av Microsoft/Google):
+På Windows 11-datorer med **Smart App Control (*Smart appkontroll*)** blockeras osignerade `.exe`-filer. Med RoburIndoorCyclings **PWA-läge** installerar du appen direkt via **Microsoft Edge** eller **Google Chrome** (som är signerade av Microsoft/Google):
 
-1. Öppna **[`https://anderssjoeberg75.github.io/robur-trainer/`](https://anderssjoeberg75.github.io/robur-trainer/)** i **Microsoft Edge** eller **Chrome** *(aktivera GitHub Pages under Settings → Pages → Source: GitHub Actions)*.
+1. Öppna **[`https://anderssjoeberg75.github.io/RoburIndoorCycling/`](https://anderssjoeberg75.github.io/RoburIndoorCycling/)** i **Microsoft Edge** eller **Chrome** *(aktivera GitHub Pages under Settings → Pages → Source: GitHub Actions)*.
 2. Klicka på **`📲 Installera app`** uppe till höger i toppraden.
 3. Appen läggs till på **Skrivbordet** och i **Start-menyn** i ett eget programfönster med full **Web Bluetooth** för **Wahoo KICKR** och **pulsmätare**, skärmlås, passbyggare, `.ZWO`-import och `.TCX`-export!
 
 ### Alternativ 2: Windows `.exe` & Microsoft Store (`.appx`)
-Ladda ner installationspaketen från **[GitHub Releases (`v1.5.2`)](https://github.com/anderssjoeberg75/robur-trainer/releases/latest)**:
+Ladda ner installationspaketen från **[GitHub Releases (`v1.6.0`)](https://github.com/anderssjoeberg75/RoburIndoorCycling/releases/latest)**:
 
-- **[`RoburTrainer-Setup-1.5.2.exe` (Windows x64 NSIS)](https://github.com/anderssjoeberg75/robur-trainer/releases/latest)** — Fristående skrivbordsprogram med genvägar i **Start-menyn** och på **Skrivbordet** samt inbyggd direktinloggning.
-- **`RoburTrainer-Store-1.5.2.appx` (Microsoft Store / MSIX)** — Färdigt paket för kostnadsfri publicering och gratis Microsoft-signering i [Microsoft Store](docs/SMART-APP-CONTROL.md).
+- **[`RoburIndoorCycling-Setup-1.6.0.exe` (Windows x64 NSIS)](https://github.com/anderssjoeberg75/RoburIndoorCycling/releases/latest)** — Fristående skrivbordsprogram med genvägar i **Start-menyn** och på **Skrivbordet** samt inbyggd direktinloggning.
+- **`RoburIndoorCycling-Store-1.6.0.appx` (Microsoft Store / MSIX)** — Färdigt paket för kostnadsfri publicering och gratis Microsoft-signering i [Microsoft Store](docs/SMART-APP-CONTROL.md).
 - 📖 Se **[`docs/SMART-APP-CONTROL.md`](docs/SMART-APP-CONTROL.md)** för guide till GitHub Pages PWA, gratis Microsoft Store-signering och Azure Trusted Signing i GitHub Actions.
 
 ### Vad datorn behöver
@@ -81,7 +81,7 @@ Installationsfilen är **inte digitalt signerad ännu**. Därför kan Windows va
 Vill du kontrollera att filen är oförändrad kör du kommandot nedan i PowerShell och jämför med `SHA256SUMS.txt` på releasesidan:
 
 ```powershell
-Get-FileHash .\RoburTrainer-Setup-1.5.1.exe
+Get-FileHash .\RoburIndoorCycling-Setup-1.6.0.exe
 ```
 
 ### Vad som återstår för att nå så många datorer som möjligt
@@ -120,8 +120,8 @@ Helt *alla* Windows-datorer går inte att nå: Electron, som appen bygger på, k
 ## 🛠️ Utveckling & Bygge från källkod
 
 ```powershell
-git clone https://github.com/anderssjoeberg75/robur-trainer.git
-cd robur-trainer
+git clone https://github.com/anderssjoeberg75/RoburIndoorCycling.git
+cd RoburIndoorCycling
 npm install
 npm test
 npm run test:ui
@@ -133,7 +133,7 @@ npm run dist:store
 - `npm test` — Kör samtliga enhetstester i Vitest.
 - `npm run test:ui` — Kör gränssnittet i Chrome med låtsad trainer och låtsade konton. Ange en annan webbläsare med `UI_BROWSER_PATH` eller `UI_BROWSER_CHANNEL`.
 - `npm start` — Startar Electron-skrivbordsappen i utvecklingsläge.
-- `npm run start:pwa` — Startar RoburTrainer i Smart App Control-säkert läge med signerade `node.exe` + Microsoft Edge (`--app`).
+- `npm run start:pwa` — Startar RoburIndoorCycling i Smart App Control-säkert läge med signerade `node.exe` + Microsoft Edge (`--app`).
 - `npm run build:pwa` — Bygger den fristående installerbara PWA-webbappen i `dist-pwa/` (för GitHub Pages).
-- `npm run dist:win` — Bygger Windows-installationsprogrammet i `dist\RoburTrainer-Setup-1.5.2.exe` (med automatisk kodsignering när `AZURE_*` eller `CSC_LINK` är satta).
-- `npm run dist:store` — Bygger Microsoft Store-paketet i `dist\RoburTrainer-Store-1.5.2.appx`.
+- `npm run dist:win` — Bygger Windows-installationsprogrammet i `dist\RoburIndoorCycling-Setup-1.6.0.exe` (med automatisk kodsignering när `AZURE_*` eller `CSC_LINK` är satta).
+- `npm run dist:store` — Bygger Microsoft Store-paketet i `dist\RoburIndoorCycling-Store-1.6.0.appx`.

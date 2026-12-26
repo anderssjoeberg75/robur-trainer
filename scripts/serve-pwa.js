@@ -31,6 +31,6 @@ const srv = await createLocalPwaServer({
   port: Number(process.env.ROBUR_PORT) || 0,
 });
 
-console.log(`⚡ RoburTrainer (Smart App Control-säkert läge) körs på ${srv.url}`);
+console.log(`⚡ RoburIndoorCycling (Smart App Control-säkert läge) körs på ${srv.url}`);
 console.log('Stäng detta fönster när du har tränat klart.');
 launchSignedEdgeAppWindow(srv.url);

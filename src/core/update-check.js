@@ -11,15 +11,15 @@ export function isNewerVersion(candidate, current) {
 }
 
 const LATEST_RELEASE_API =
-  'https://api.github.com/repos/anderssjoeberg75/robur-trainer/releases/latest';
+  'https://api.github.com/repos/anderssjoeberg75/RoburIndoorCycling/releases/latest';
 export const RELEASES_PAGE =
-  'https://github.com/anderssjoeberg75/robur-trainer/releases/latest';
+  'https://github.com/anderssjoeberg75/RoburIndoorCycling/releases/latest';
 
 /** Returns { version } when a newer release exists, otherwise null. Never throws. */
 export async function findNewerRelease(currentVersion, fetchFn = globalThis.fetch) {
   try {
     const res = await fetchFn(LATEST_RELEASE_API, {
-      headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'RoburTrainer' },
+      headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'RoburIndoorCycling' },
       signal: AbortSignal.timeout(10_000),
     });
     if (!res.ok) return null;

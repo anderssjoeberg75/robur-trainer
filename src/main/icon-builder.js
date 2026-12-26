@@ -42,7 +42,7 @@ function pointInPolygon(px, py, poly) {
 }
 
 /**
- * Generates an RGBA PNG brand icon or banner for RoburTrainer (dark navy squircle,
+ * Generates an RGBA PNG brand icon or banner for RoburIndoorCycling (dark navy squircle,
  * emerald/cyan power ring, and golden lightning bolt). Supports both square (size x size)
  * and rectangular (width x height, e.g. 310x150 Microsoft Store wide tile) dimensions.
  */

@@ -1,8 +1,8 @@
 {
-  "name": "robur-trainer-3d",
+  "name": "robur-indoor-cycling-3d",
   "version": "0.1.0",
   "private": true,
-  "description": "3D-värld för RoburTrainer: utkast, bilder, filmer och beslut",
+  "description": "3D-värld för RoburIndoorCycling: utkast, bilder, filmer och beslut",
   "type": "module",
   "scripts": {
     "start": "node server.mjs",

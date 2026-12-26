@@ -39,7 +39,7 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path dist | Out-Null
-          Compress-Archive -Path dist-pwa\* -DestinationPath dist\RoburTrainer-PWA-WebApp.zip -Force
+          Compress-Archive -Path dist-pwa\* -DestinationPath dist\RoburIndoorCycling-PWA-WebApp.zip -Force
 
       - name: Build Windows NSIS Setup (.exe) with auto code-signing when configured
         env:
@@ -66,11 +66,11 @@ jobs:
       - name: Upload Windows Installer, Store AppX & PWA Artifacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: RoburTrainer-Windows-Packages
+          name: RoburIndoorCycling-Windows-Packages
           path: |
-            dist/RoburTrainer-Setup-*.exe
-            dist/RoburTrainer-Store-*.appx
-            dist/RoburTrainer-PWA-WebApp.zip
+            dist/RoburIndoorCycling-Setup-*.exe
+            dist/RoburIndoorCycling-Store-*.appx
+            dist/RoburIndoorCycling-PWA-WebApp.zip
 
   deploy-pwa-pages:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
@@ -122,7 +122,7 @@ jobs:
       - name: Download built Windows & PWA packages
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: RoburTrainer-Windows-Packages
+          name: RoburIndoorCycling-Windows-Packages
           path: dist
 
       - name: Generate SHA256 checksums and publish GitHub Release

@@ -19,7 +19,7 @@ const plan = resolveWindowsBuildPlan({
 });
 
 console.log(
-  `[RoburTrainer Windows Build] targets=${plan.targets.join(',')} signingMode=${plan.signingMode}`
+  `[RoburIndoorCycling Windows Build] targets=${plan.targets.join(',')} signingMode=${plan.signingMode}`
 );
 
 const builderBin = path.join(

@@ -16,8 +16,8 @@ describe('PWA Manifest, Offline Service Worker & Install Controller', () => {
     expect(fs.existsSync(manifestPath)).toBe(true);
     const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
 
-    expect(manifest.name).toContain('RoburTrainer');
-    expect(manifest.short_name).toBe('RoburTrainer');
+    expect(manifest.name).toContain('RoburIndoorCycling');
+    expect(manifest.short_name).toBe('RoburIndoorCycling');
     expect(manifest.display).toBe('standalone');
     expect(manifest.background_color).toBe('#0b101b');
     expect(manifest.theme_color).toBe('#0b101b');
@@ -28,7 +28,7 @@ describe('PWA Manifest, Offline Service Worker & Install Controller', () => {
     const swPath = path.join(rootDir, 'src', 'renderer', 'sw.js');
     expect(fs.existsSync(swPath)).toBe(true);
     const swSource = fs.readFileSync(swPath, 'utf8');
-    expect(swSource).toContain('robur-trainer-shell-');
+    expect(swSource).toContain('robur-indoor-cycling-shell-');
     expect(swSource).toContain('/api/');
 
     const html = fs.readFileSync(

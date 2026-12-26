@@ -187,12 +187,12 @@ export class StravaWebSessionService {
 
   async uploadTcxActivity({
     tcxXml,
-    name = 'RoburTrainer Pass',
+    name = 'RoburIndoorCycling Pass',
     description = '',
   }) {
     const tmpFile = path.join(
       os.tmpdir(),
-      `roburtrainer-${Date.now()}-${crypto.randomBytes(6).toString('hex')}.tcx`
+      `roburindoorcycling-${Date.now()}-${crypto.randomBytes(6).toString('hex')}.tcx`
     );
     fs.writeFileSync(tmpFile, tcxXml, { encoding: 'utf8', mode: 0o600 });
 

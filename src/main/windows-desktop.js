@@ -1,4 +1,4 @@
-export const WINDOWS_APP_ID = 'app.roburformaai.roburtrainer';
+export const WINDOWS_APP_ID = 'app.roburformaai.roburindoorcycling';
 
 /**
  * Configures native Windows 10/11 taskbar AppUserModelId and enforces a single
