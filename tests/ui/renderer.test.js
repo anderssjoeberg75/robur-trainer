@@ -170,12 +170,14 @@ describe('Renderer in a real browser', () => {
     await connectTrainer();
     await rideAndFinish();
     await page.waitForSelector('#btn-connect-strava-after', { state: 'visible' });
-    expect(await text('#lbl-strava-hdr')).toContain('Logga in på Strava');
+    await page.click('#btn-open-settings');
+    expect(await text('#set-strava-status')).toContain('Ej inloggad');
   });
 
   it('#74: 2FA can be restarted and the password never lingers', async () => {
     await open();
-    await page.click('#btn-hdr-robur-login');
+    await page.click('#btn-open-settings');
+    await page.click('#btn-open-robur-from-profile');
     await page.fill('#inp-robur-email', 'a@example.com');
     await page.fill('#inp-robur-password', 'secret');
     await page.click('#btn-submit-robur-login');
@@ -224,7 +226,8 @@ describe('Renderer in a real browser', () => {
 
   it('#78: automatic sending can be off while manual sending still works', async () => {
     await open({ settings: LOGGED_IN });
-    await page.click('#btn-hdr-robur-login');
+    await page.click('#btn-open-settings');
+    await page.click('#btn-open-robur-from-profile');
     await page.uncheck('#chk-robur-autoupload');
     expect(await calls('setRoburAutoUpload')).toEqual([['setRoburAutoUpload', false]]);
     await page.keyboard.press('Escape');
@@ -285,10 +288,12 @@ describe('Renderer in a real browser', () => {
     await page.waitForFunction(() => window.__calls.some((c) => c[0] === 'uploadCompletedWorkout'));
     expect(await calls('uploadCompletedWorkout')).toHaveLength(1);
 
-    // Log out A and log in as B
-    await page.click('#btn-hdr-robur-login');
+    // Log out A and log in as B via Profil
+    await page.click('#btn-open-settings');
+    await page.click('#btn-open-robur-from-profile');
     await page.click('#btn-robur-logout');
-    await page.click('#btn-hdr-robur-login');
+    await page.click('#btn-open-settings');
+    await page.click('#btn-open-robur-from-profile');
     await page.fill('#inp-robur-email', 'b@example.com');
     await page.fill('#inp-robur-password', 'pw');
     await page.click('#btn-submit-robur-login');
@@ -324,8 +329,7 @@ describe('Renderer in a real browser', () => {
     await page.click('#btn-save-profile-only');
     await page.waitForFunction(() => /EBUSY/.test(document.querySelector('#toast-bar').textContent));
 
-    await page.click('#btn-close-settings');
-    await page.click('#btn-hdr-robur-login');
+    await page.click('#btn-open-robur-from-profile');
     await page.click('#btn-robur-logout');
     await page.waitForFunction(() => /EBUSY/.test(document.querySelector('#toast-bar').textContent));
   });
@@ -358,5 +362,19 @@ describe('Renderer in a real browser', () => {
     await page.keyboard.press('Escape');
     await page.waitForSelector('#modal-workout-detail', { state: 'hidden' });
     expect(await page.evaluate(() => document.activeElement?.className)).toContain('card-title');
+  });
+
+  it('keeps RoburformaAI and Strava logins inside the Profile modal and off the main page', async () => {
+    await open();
+    expect(await page.locator('#btn-hdr-robur-login').count()).toBe(0);
+    expect(await page.locator('#btn-hdr-strava-login').count()).toBe(0);
+    expect(await page.locator('#btn-banner-login').count()).toBe(0);
+
+    await page.click('#btn-open-settings');
+    await page.waitForSelector('#modal-settings', { state: 'visible' });
+    await page.waitForSelector('#btn-open-robur-from-profile', { state: 'visible' });
+    await page.waitForSelector('#btn-connect-strava-oauth', { state: 'visible' });
+    await page.click('#btn-open-robur-from-profile');
+    await page.waitForSelector('#modal-robur-login', { state: 'visible' });
   });
 });

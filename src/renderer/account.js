@@ -51,19 +51,19 @@ export function refreshAccountAndModeUi() {
 
   $('hdr-ftp-val').textContent = `${state.settings.ftpWatts} W`;
 
-  $('dot-robur-hdr').className = loggedIn ? 'status-dot online' : 'status-dot offline';
-  $('lbl-robur-hdr').textContent = loggedIn
-    ? `${state.settings.email}`
-    : 'Logga in på RoburformaAI';
-
-  $('dot-strava-hdr').className = hasStravaOAuth ? 'status-dot online' : 'status-dot offline';
-  $('lbl-strava-hdr').textContent = hasStravaOAuth
-    ? `🧡 ${state.strava.athleteName || 'Strava'}`
-    : '🧡 Logga in på Strava';
-
-  $('btn-banner-login').classList.toggle('hidden', loggedIn);
   $('btn-sync-robur').classList.toggle('hidden', !loggedIn);
   $('robur-plan-section').classList.toggle('hidden', !loggedIn);
+
+  if ($('set-robur-status')) {
+    $('set-robur-status').textContent = loggedIn
+      ? `✓ Inloggad (${state.settings.email})`
+      : 'Ej inloggad';
+  }
+  if ($('btn-open-robur-from-profile')) {
+    $('btn-open-robur-from-profile').textContent = loggedIn
+      ? '⚙️ Hantera RoburformaAI-konto'
+      : '🔐 Logga in på RoburformaAI';
+  }
 
   if (loggedIn) {
     $('mode-status-label').textContent = `Inloggad på RoburformaAI (${state.settings.email})${hasStravaOAuth ? `  •  Strava (${state.strava.athleteName})` : ''}`;
@@ -240,6 +240,18 @@ export async function openSettingsModal() {
     $('set-weight').value = s.weightKg;
     $('set-maxhr').value = s.maxHr;
     $('set-resthr').value = s.restingHr;
+
+    const roburLoggedIn = Boolean(state.settings.loggedIn);
+    if ($('set-robur-status')) {
+      $('set-robur-status').textContent = roburLoggedIn
+        ? `✓ Inloggad (${state.settings.email})`
+        : 'Ej inloggad';
+    }
+    if ($('btn-open-robur-from-profile')) {
+      $('btn-open-robur-from-profile').textContent = roburLoggedIn
+        ? '⚙️ Hantera RoburformaAI-konto'
+        : '🔐 Logga in på RoburformaAI';
+    }
 
     $('set-strava-status').textContent = st.connected
       ? `✓ Inloggad (${st.athleteName})`

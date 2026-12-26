@@ -280,9 +280,11 @@ function wireEvents() {
     setSimulatorEnabled(!state.settings.useSimulator);
   });
 
-  // Simple RoburformaAI Login Modal
-  $('btn-hdr-robur-login').addEventListener('click', openRoburLoginModal);
-  $('btn-banner-login').addEventListener('click', openRoburLoginModal);
+  // Simple RoburformaAI Login Modal (opened from Profil)
+  $('btn-open-robur-from-profile').addEventListener('click', () => {
+    $('modal-settings').classList.add('hidden');
+    openRoburLoginModal();
+  });
   $('btn-close-robur-login').addEventListener('click', closeRoburLoginModal);
   $('btn-restart-robur-login').addEventListener('click', () => resetRoburLoginForm());
   // New credentials need a new 2FA challenge (#74)
@@ -366,12 +368,8 @@ function wireEvents() {
 
   $('btn-sync-robur').addEventListener('click', () => syncWithRoburForma());
 
-  // Profile & Strava Modal
+  // Profile & Accounts Modal
   $('btn-open-settings').addEventListener('click', openSettingsModal);
-  $('btn-hdr-strava-login').addEventListener('click', () => {
-    if (state.strava.connected) openSettingsModal();
-    else triggerDirectStravaLogin();
-  });
   $('btn-close-settings').addEventListener('click', () => {
     $('modal-settings').classList.add('hidden');
   });

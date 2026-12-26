@@ -45,16 +45,6 @@
         <span id="lbl-sim">Simulator: AV</span>
       </button>
 
-      <button id="btn-hdr-robur-login" class="sensor-pill robur-login-pill" type="button">
-        <span id="dot-robur-hdr" class="status-dot offline"></span>
-        <span id="lbl-robur-hdr">Logga in på RoburformaAI</span>
-      </button>
-
-      <button id="btn-hdr-strava-login" class="sensor-pill strava-login-pill" type="button">
-        <span id="dot-strava-hdr" class="status-dot offline"></span>
-        <span id="lbl-strava-hdr">🧡 Logga in på Strava</span>
-      </button>
-
       <button id="btn-install-pwa" class="btn btn-primary btn-sm hidden" type="button" title="Installera RoburIndoorCycling som en riktig skrivbordsapp utan Smart App Control-varning">
         📲 Installera app
       </button>
@@ -115,9 +105,6 @@
           </p>
         </div>
         <div class="planning-actions">
-          <button id="btn-banner-login" class="btn btn-primary" type="button">
-            🔐 Logga in på RoburformaAI
-          </button>
           <button id="btn-sync-robur" class="btn btn-primary hidden" type="button">
             🔄 Hämta mina pass
           </button>
@@ -509,11 +496,11 @@
     </div>
   </div>
 
-  <!-- MODAL 3: ATHLETE PROFILE & STRAVA -->
+  <!-- MODAL 3: ATHLETE PROFILE & ACCOUNTS -->
   <div id="modal-settings" class="modal-backdrop hidden" role="dialog" aria-modal="true">
     <div class="modal-dialog modal-lg">
       <div class="modal-topbar">
-        <h3>Din Profil & Strava</h3>
+        <h3>Din Profil & Konton</h3>
         <button id="btn-close-settings" class="btn btn-secondary btn-sm" type="button">Stäng</button>
       </div>
 
@@ -540,6 +527,19 @@
         </div>
         <div class="section-inline-actions">
           <button id="btn-save-profile-only" class="btn btn-primary btn-sm" type="button">Spara profil</button>
+        </div>
+      </div>
+
+      <div class="settings-section">
+        <div class="dest-header">
+          <h4>⚡ RoburformaAI-konto (app.roburformaai.app)</h4>
+          <span id="set-robur-status" class="muted-xs">Ej inloggad</span>
+        </div>
+        <p class="muted-xs">
+          Logga in med ditt konto på <strong>app.roburformaai.app</strong> så hämtas din vikt, FTP, pulszoner, dagsform och träningsplan automatiskt — och avslutade pass skickas tillbaka efter passet.
+        </p>
+        <div class="section-inline-actions">
+          <button id="btn-open-robur-from-profile" class="btn btn-primary btn-sm" type="button">🔐 Logga in på RoburformaAI</button>
         </div>
       </div>
 
