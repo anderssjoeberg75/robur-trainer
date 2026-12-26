@@ -1,0 +1,242 @@
+<!DOCTYPE html>
+<html lang="sv">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>RoburIndoorCycling — Nordmarken 3D (145,3 km)</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --ink: #f8fafc;
+      --mut: #cbd5e1;
+      --bg: rgba(11, 16, 27, 0.78);
+      --border: rgba(255, 255, 255, 0.14);
+      --acc: #38bdf8;
+      --hot: #f97316;
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      height: 100%;
+      overflow: hidden;
+      background: #0b101b;
+      color: var(--ink);
+      font: 14px/1.35 'Segoe UI', Inter, system-ui, sans-serif;
+    }
+    canvas#c {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      display: block;
+    }
+    .hud {
+      position: fixed;
+      z-index: 10;
+      background: var(--bg);
+      backdrop-filter: blur(10px);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+    }
+    #topbar {
+      top: 14px;
+      left: 14px;
+      right: 14px;
+      padding: 10px 14px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    .brand {
+      display: flex;
+      align-items: baseline;
+      gap: 10px;
+    }
+    .brand strong { font-size: 16px; letter-spacing: -0.01em; }
+    .brand span { color: var(--mut); font-size: 12px; }
+    .controls {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+    button, select {
+      font: inherit;
+      font-size: 13px;
+      color: var(--ink);
+      background: rgba(30, 41, 59, 0.9);
+      border: 1px solid rgba(255, 255, 255, 0.18);
+      border-radius: 9px;
+      padding: 6px 11px;
+      cursor: pointer;
+    }
+    button.active {
+      background: var(--acc);
+      color: #0b101b;
+      border-color: var(--acc);
+      font-weight: 700;
+    }
+    button:hover { filter: brightness(1.12); }
+
+    #telemetry {
+      bottom: 14px;
+      left: 14px;
+      padding: 12px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      min-width: 340px;
+      max-width: min(560px, calc(100vw - 240px));
+    }
+    .kpis {
+      display: flex;
+      gap: 18px;
+      flex-wrap: wrap;
+    }
+    .kpi b {
+      display: block;
+      font-size: 24px;
+      line-height: 1.05;
+      font-variant-numeric: tabular-nums;
+    }
+    .kpi span {
+      font-size: 11px;
+      color: var(--mut);
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+    .sliders {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 12px;
+      font-size: 12px;
+      color: var(--mut);
+    }
+    .sliders label {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex: 1 1 170px;
+    }
+    input[type="range"] {
+      flex: 1;
+      accent-color: var(--acc);
+    }
+    #placeBadge {
+      font-size: 12px;
+      color: var(--acc);
+      font-weight: 600;
+    }
+
+    #minimapBox {
+      bottom: 14px;
+      right: 14px;
+      padding: 8px;
+      width: 210px;
+    }
+    #minimapBox .cap {
+      font-size: 11px;
+      color: var(--mut);
+      margin-bottom: 4px;
+      display: flex;
+      justify-content: space-between;
+    }
+    #minimapSvg {
+      width: 100%;
+      height: auto;
+      display: block;
+      border-radius: 8px;
+      background: rgba(15, 23, 42, 0.85);
+    }
+    #hint {
+      position: fixed;
+      top: 68px;
+      left: 14px;
+      z-index: 9;
+      font-size: 12px;
+      color: var(--mut);
+      background: rgba(11, 16, 27, 0.62);
+      padding: 4px 10px;
+      border-radius: 8px;
+      pointer-events: none;
+    }
+    @media (max-width: 720px) {
+      #minimapBox { display: none; }
+      #telemetry { max-width: calc(100vw - 28px); min-width: 0; }
+    }
+  </style>
+</head>
+<body>
+  <canvas id="c" aria-label="3D-värld Nordmarken med 145 km cykelvägar"></canvas>
+
+  <header id="topbar" class="hud">
+    <div class="brand">
+      <strong>⚡ Nordmarken 3D</strong>
+      <span>145,3 km · 10 vägar · 6–1 860 m ö.h.</span>
+    </div>
+    <div class="controls">
+      <button id="btnCamOrbit" class="active" type="button">🚁 Fri 3D-översikt</button>
+      <button id="btnCamRide" type="button">🚴 Cyklistvy</button>
+      <button id="btnCamAlpe" type="button">🏔️ Stortoppen (Alpe)</button>
+      <select id="selRoute" aria-label="Välj väg">
+        <option value="r7">9. Stortoppen — Alpe d'Huez (13,8 km · 21 kurvor)</option>
+        <option value="r6">8. Kalfjällsvägen — Nedfarten (29,5 km)</option>
+        <option value="r1">1. Fjordvägen (18,0 km)</option>
+        <option value="r9">2. Västerhalvön &amp; Fyren (11,0 km)</option>
+        <option value="r2">3. Sjöstrandsleden (12,0 km)</option>
+        <option value="r3">4. Dalvägen — Småbackar (18,5 km)</option>
+        <option value="r10">5. Bäckleden (5,0 km)</option>
+        <option value="r4">6. Skogsåsen (15,0 km)</option>
+        <option value="r5">7. Älvdalspasset Kat. 2 (12,0 km)</option>
+        <option value="r8">10. Södra Passvägen &amp; Klipptunneln (10,5 km)</option>
+      </select>
+      <select id="selLight" aria-label="Ljusläge">
+        <option value="day">☀️ Nordisk dag</option>
+        <option value="sunset">🌅 Solnedgång</option>
+        <option value="mist">🌫️ Disig morgon</option>
+      </select>
+    </div>
+  </header>
+
+  <div id="hint">Dra med musen för att rotera · Scrolla för att zooma · Högerklicka för att panorera</div>
+
+  <section id="telemetry" class="hud">
+    <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+      <span id="placeBadge">Fjällkorset · Kurva 21</span>
+      <button id="btnPlay" type="button">⏸ Pausa cyklist</button>
+    </div>
+    <div class="kpis">
+      <div class="kpi"><b id="kElev">740 m</b><span>Höjd ö.h.</span></div>
+      <div class="kpi"><b id="kGrade">+8,1 %</b><span>Lutning</span></div>
+      <div class="kpi"><b id="kDist">0,0 km</b><span>Distans</span></div>
+      <div class="kpi"><b id="kSpeed">16 km/h</b><span>Fart</span></div>
+    </div>
+    <div class="sliders">
+      <label>Position
+        <input id="rngPos" type="range" min="0" max="1000" value="0" />
+      </label>
+      <label>Effekt <strong id="lblWatt" style="color:var(--ink)">240 W</strong>
+        <input id="rngWatt" type="range" min="100" max="450" step="10" value="240" />
+      </label>
+    </div>
+  </section>
+
+  <aside id="minimapBox" class="hud">
+    <div class="cap"><span>Nordmarken</span><span>145,3 km</span></div>
+    <svg id="minimapSvg" viewBox="0 0 820 282"></svg>
+  </aside>
+
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "/node_modules/three/build/three.module.js",
+        "three/addons/": "/node_modules/three/examples/jsm/"
+      }
+    }
+  </script>
+  <script type="module" src="./nordmarken-3d.js"></script>
+</body>
+</html>
