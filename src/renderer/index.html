@@ -3,8 +3,12 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none';" />
+  <meta name="theme-color" content="#0b101b" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; manifest-src 'self'; worker-src 'self'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none';" />
   <title>RoburTrainer — Wahoo KICKR • Puls • RoburformaAI • Strava</title>
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <link rel="icon" type="image/png" href="./icon.png" />
+  <link rel="apple-touch-icon" href="./icon-192.png" />
   <link rel="stylesheet" href="./styles.css" />
 </head>
 <body>
@@ -49,6 +53,10 @@
       <button id="btn-hdr-strava-login" class="sensor-pill strava-login-pill" type="button">
         <span id="dot-strava-hdr" class="status-dot offline"></span>
         <span id="lbl-strava-hdr">🧡 Logga in på Strava</span>
+      </button>
+
+      <button id="btn-install-pwa" class="btn btn-primary btn-sm hidden" type="button" title="Installera RoburTrainer som en riktig skrivbordsapp utan Smart App Control-varning">
+        📲 Installera app
       </button>
     </div>
   </header>

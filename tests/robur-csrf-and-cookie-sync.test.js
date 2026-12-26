@@ -106,10 +106,11 @@ describe('RoburformaAI Live CSRF Origin/Referer, healthchat_session Cookie & Ses
         });
       }
       if (url.startsWith('https://app.roburformaai.app/api/training/sessions')) {
+        const todayIso = new Date().toLocaleDateString('sv-SE');
         return mockRes([
           {
             uuid: 'sess-uuid-1',
-            date: '2026-12-25',
+            date: todayIso,
             sport: 'cycling',
             status: 'planned',
             title: 'Tröskel 3x10',
@@ -118,7 +119,7 @@ describe('RoburformaAI Live CSRF Origin/Referer, healthchat_session Cookie & Ses
           },
           {
             uuid: 'sess-run-2',
-            date: '2026-12-26',
+            date: todayIso,
             sport: 'running',
             status: 'planned',
             title: 'Distanslöpning',
@@ -144,7 +145,9 @@ describe('RoburformaAI Live CSRF Origin/Referer, healthchat_session Cookie & Ses
     expect(bundle.plannedWorkouts.length).toBe(1);
     expect(bundle.plannedWorkouts[0].title).toBe('Tröskel 3x10');
     expect(bundle.plannedWorkouts[0].why).toBe('Bygger tröskelkapacitet.');
-    expect(bundle.plannedWorkouts[0].scheduledDate).toBe('2026-12-25');
+    expect(bundle.plannedWorkouts[0].scheduledDate).toBe(
+      new Date().toLocaleDateString('sv-SE')
+    );
     // 1 warmup + 6 intervals + 1 cooldown = 8 exact blocks from native .zwo!
     expect(bundle.plannedWorkouts[0].blocks.length).toBe(8);
   });

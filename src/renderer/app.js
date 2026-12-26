@@ -2,6 +2,16 @@
 import { cleanIpcError, fmtDurationClock } from '../core/format.js';
 import { WorkoutSessionEngine, classifyCockpitKeyAction } from '../core/session-engine.js';
 import { buildCustomWorkout, parseZwoWorkout } from '../core/workout-parser.js';
+import { createWebDesktopBridge } from './web-desktop-bridge.js';
+import {
+  createPwaInstallController,
+  shouldUseCustomElectronBleModal,
+} from './pwa-install.js';
+
+if (!window.roburDesktop) {
+  window.roburDesktop = createWebDesktopBridge();
+}
+
 import {
   clearRoburClientState,
   handleRoburLoginSubmit,
@@ -71,6 +81,27 @@ async function checkPendingRideCheckpoint() {
 
 /* ---------- Init & Event Wiring ---------- */
 async function initApp() {
+  const pwaCtrl = createPwaInstallController({
+    onStateChange: (st) => {
+      $('btn-install-pwa')?.classList.toggle('hidden', !st.shouldShowInstallButton);
+    },
+  });
+  $('btn-install-pwa')?.classList.toggle(
+    'hidden',
+    !pwaCtrl.getState().shouldShowInstallButton
+  );
+  $('btn-install-pwa')?.addEventListener('click', async () => {
+    const res = await pwaCtrl.promptInstall();
+    if (res.outcome === 'accepted') {
+      showToast('RoburTrainer installerades som skrivbordsapp!');
+    } else if (res.outcome === 'manual_instructions') {
+      showToast(
+        'Klicka på app-ikonen längst till höger i adressfältet i Edge eller Chrome ("Installera RoburTrainer") för att lägga till på Skrivbordet & Start-menyn.'
+      );
+    }
+  });
+  void pwaCtrl.registerServiceWorker();
+
   setupBluetoothManager();
 
   window.roburDesktop.onRoburSessionExpired?.(() => {
@@ -159,9 +190,11 @@ function wireEvents() {
 
   // BLE Hardware (#45: warn & offer restart if connecting KICKR during a simulator ride!)
   $('btn-connect-trainer').addEventListener('click', async () => {
-    $('ble-picker-title').textContent = 'Välj din Wahoo KICKR';
-    $('ble-device-list').innerHTML = `<div class="ble-scanning-placeholder">📡 Söker efter Wahoo KICKR...</div>`;
-    $('modal-ble-picker').classList.remove('hidden');
+    if (shouldUseCustomElectronBleModal(window.roburDesktop)) {
+      $('ble-picker-title').textContent = 'Välj din Wahoo KICKR';
+      $('ble-device-list').innerHTML = `<div class="ble-scanning-placeholder">📡 Söker efter Wahoo KICKR...</div>`;
+      $('modal-ble-picker').classList.remove('hidden');
+    }
     try {
       const info = await state.ble.connectTrainer();
       $('modal-ble-picker').classList.add('hidden');
@@ -197,9 +230,11 @@ function wireEvents() {
   });
 
   $('btn-connect-hr').addEventListener('click', async () => {
-    $('ble-picker-title').textContent = 'Välj din pulsmätare';
-    $('ble-device-list').innerHTML = `<div class="ble-scanning-placeholder">📡 Söker efter pulsmätare...</div>`;
-    $('modal-ble-picker').classList.remove('hidden');
+    if (shouldUseCustomElectronBleModal(window.roburDesktop)) {
+      $('ble-picker-title').textContent = 'Välj din pulsmätare';
+      $('ble-device-list').innerHTML = `<div class="ble-scanning-placeholder">📡 Söker efter pulsmätare...</div>`;
+      $('modal-ble-picker').classList.remove('hidden');
+    }
     try {
       const info = await state.ble.connectHeartRate();
       $('modal-ble-picker').classList.add('hidden');

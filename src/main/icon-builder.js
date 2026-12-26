@@ -42,17 +42,20 @@ function pointInPolygon(px, py, poly) {
 }
 
 /**
- * Generates a 256x256 RGBA PNG brand icon for RoburTrainer (dark navy squircle,
- * emerald/cyan power ring, and golden lightning bolt).
+ * Generates an RGBA PNG brand icon or banner for RoburTrainer (dark navy squircle,
+ * emerald/cyan power ring, and golden lightning bolt). Supports both square (size x size)
+ * and rectangular (width x height, e.g. 310x150 Microsoft Store wide tile) dimensions.
  */
-export function generateBrandPng(size = 256) {
-  const raw = Buffer.alloc(size * (1 + size * 4));
-  const cx = size / 2;
-  const cy = size / 2;
-  const radius = size * 0.44;
-  const cornerR = size * 0.21;
+export function generateBrandPng(width = 256, height = width) {
+  const raw = Buffer.alloc(height * (1 + width * 4));
+  const cx = width / 2;
+  const cy = height / 2;
+  const minDim = Math.min(width, height);
+  const halfW = width * 0.46;
+  const halfH = height * 0.44;
+  const cornerR = minDim * 0.21;
 
-  // Lightning bolt polygon normalized to [0..1]
+  // Lightning bolt polygon centered on (cx, cy) scaled by minDim
   const bolt = [
     [0.56, 0.16],
     [0.31, 0.53],
@@ -60,18 +63,18 @@ export function generateBrandPng(size = 256) {
     [0.42, 0.84],
     [0.69, 0.46],
     [0.52, 0.46],
-  ].map(([nx, ny]) => [nx * size, ny * size]);
+  ].map(([nx, ny]) => [cx + (nx - 0.5) * minDim, cy + (ny - 0.5) * minDim]);
 
-  for (let y = 0; y < size; y++) {
-    const rowStart = y * (1 + size * 4);
+  for (let y = 0; y < height; y++) {
+    const rowStart = y * (1 + width * 4);
     raw[rowStart] = 0; // PNG filter type 0 (None)
 
-    for (let x = 0; x < size; x++) {
+    for (let x = 0; x < width; x++) {
       const px = rowStart + 1 + x * 4;
 
-      // Rounded-square SDF
-      const qx = Math.abs(x - cx) - (radius - cornerR);
-      const qy = Math.abs(y - cy) - (radius - cornerR);
+      // Rounded-rectangle SDF
+      const qx = Math.abs(x - cx) - (halfW - cornerR);
+      const qy = Math.abs(y - cy) - (halfH - cornerR);
       const dist =
         Math.hypot(Math.max(qx, 0), Math.max(qy, 0)) +
         Math.min(Math.max(qx, qy), 0) -
@@ -88,15 +91,15 @@ export function generateBrandPng(size = 256) {
       const edgeAlpha = dist > -1.0 ? Math.round(((1.0 - dist) / 2.0) * 255) : 255;
 
       // Dark navy gradient background
-      const grad = y / size;
+      const grad = y / height;
       let r = Math.round(14 + (1 - grad) * 14);
       let g = Math.round(22 + (1 - grad) * 22);
       let b = Math.round(40 + (1 - grad) * 28);
 
       // Subtle emerald-cyan power ring
-      const ringDist = Math.abs(Math.hypot(x - cx, y - cy) - size * 0.36);
-      if (ringDist < size * 0.022) {
-        const t = x / size;
+      const ringDist = Math.abs(Math.hypot(x - cx, y - cy) - minDim * 0.36);
+      if (ringDist < minDim * 0.022) {
+        const t = x / width;
         r = Math.round(16 * (1 - t) + 6 * t);
         g = Math.round(185 * (1 - t) + 182 * t);
         b = Math.round(129 * (1 - t) + 212 * t);
@@ -117,8 +120,8 @@ export function generateBrandPng(size = 256) {
   }
 
   const ihdr = Buffer.alloc(13);
-  ihdr.writeUInt32BE(size, 0);
-  ihdr.writeUInt32BE(size, 4);
+  ihdr.writeUInt32BE(width, 0);
+  ihdr.writeUInt32BE(height, 4);
   ihdr[8] = 8; // 8-bit depth
   ihdr[9] = 6; // RGBA
   ihdr[10] = 0;

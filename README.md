@@ -41,13 +41,21 @@ Så fort passet avslutas skickas det omedelbart i bakgrunden till **RoburformaAI
 
 ---
 
-## 📥 Installation på Windows (`.exe`)
+## 📥 Installation på vilken dator som helst (även med Windows 11 Smart App Control)
 
-Ladda ner det senaste installationsprogrammet direkt från **[GitHub Releases (`v1.5.1`)](https://github.com/anderssjoeberg75/robur-trainer/releases/latest)**:
+### Alternativ 1: Installera direkt som Webbapp / PWA (0 kr, fungerar på alla datorer utan `.exe`-spärr)
+På Windows 11-datorer med **Smart App Control (*Smart appkontroll*)** blockeras osignerade `.exe`-filer. Med RoburTrainers **PWA-läge** installerar du appen direkt via **Microsoft Edge** eller **Google Chrome** (som är signerade av Microsoft/Google):
 
-- **[Ladda ner `RoburTrainer-Setup-1.5.1.exe` (Windows x64)](https://github.com/anderssjoeberg75/robur-trainer/releases/download/v1.5.1/RoburTrainer-Setup-1.5.1.exe)**
+1. Öppna **[`https://anderssjoeberg75.github.io/robur-trainer/`](https://anderssjoeberg75.github.io/robur-trainer/)** i **Microsoft Edge** eller **Chrome** *(aktivera GitHub Pages under Settings → Pages → Source: GitHub Actions)*.
+2. Klicka på **`📲 Installera app`** uppe till höger i toppraden.
+3. Appen läggs till på **Skrivbordet** och i **Start-menyn** i ett eget programfönster med full **Web Bluetooth** för **Wahoo KICKR** och **pulsmätare**, skärmlås, passbyggare, `.ZWO`-import och `.TCX`-export!
 
-Installationsguiden (NSIS) installerar **RoburTrainer** som ett riktigt Windows-program med genvägar i **Start-menyn** och på **Skrivbordet**, egen appikon i aktivitetsfältet samt riktig **Avinstallerare** i Windows *Installerade appar*.
+### Alternativ 2: Windows `.exe` & Microsoft Store (`.appx`)
+Ladda ner installationspaketen från **[GitHub Releases (`v1.5.2`)](https://github.com/anderssjoeberg75/robur-trainer/releases/latest)**:
+
+- **[`RoburTrainer-Setup-1.5.2.exe` (Windows x64 NSIS)](https://github.com/anderssjoeberg75/robur-trainer/releases/latest)** — Fristående skrivbordsprogram med genvägar i **Start-menyn** och på **Skrivbordet** samt inbyggd direktinloggning.
+- **`RoburTrainer-Store-1.5.2.appx` (Microsoft Store / MSIX)** — Färdigt paket för kostnadsfri publicering och gratis Microsoft-signering i [Microsoft Store](docs/SMART-APP-CONTROL.md).
+- 📖 Se **[`docs/SMART-APP-CONTROL.md`](docs/SMART-APP-CONTROL.md)** för guide till GitHub Pages PWA, gratis Microsoft Store-signering och Azure Trusted Signing i GitHub Actions.
 
 ### Vad datorn behöver
 
@@ -117,10 +125,15 @@ cd robur-trainer
 npm install
 npm test
 npm run test:ui
+npm run build:pwa
 npm run dist:win
+npm run dist:store
 ```
 
-- `npm test` — Kör enhetstesterna (Vitest).
+- `npm test` — Kör samtliga enhetstester i Vitest.
 - `npm run test:ui` — Kör gränssnittet i Chrome med låtsad trainer och låtsade konton. Ange en annan webbläsare med `UI_BROWSER_PATH` eller `UI_BROWSER_CHANNEL`.
-- `npm start` — Startar skrivbordsappen i utvecklingsläge.
-- `npm run dist:win` — Bygger Windows-installationsprogrammet i `dist\RoburTrainer-Setup-1.5.1.exe`.
+- `npm start` — Startar Electron-skrivbordsappen i utvecklingsläge.
+- `npm run start:pwa` — Startar RoburTrainer i Smart App Control-säkert läge med signerade `node.exe` + Microsoft Edge (`--app`).
+- `npm run build:pwa` — Bygger den fristående installerbara PWA-webbappen i `dist-pwa/` (för GitHub Pages).
+- `npm run dist:win` — Bygger Windows-installationsprogrammet i `dist\RoburTrainer-Setup-1.5.2.exe` (med automatisk kodsignering när `AZURE_*` eller `CSC_LINK` är satta).
+- `npm run dist:store` — Bygger Microsoft Store-paketet i `dist\RoburTrainer-Store-1.5.2.appx`.
