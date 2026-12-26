@@ -91,6 +91,9 @@ export function openRoburLoginModal() {
     $('chk-robur-autoupload').checked = state.settings.autoUpload !== false;
   } else {
     resetRoburLoginForm();
+    if (!$('inp-robur-email').value && state.settings.rememberedEmail) {
+      $('inp-robur-email').value = state.settings.rememberedEmail;
+    }
   }
 
   $('modal-robur-login').classList.remove('hidden');
@@ -110,18 +113,23 @@ export async function handleRoburLoginSubmit(e) {
   btn.disabled = true;
 
   try {
+    const keepSignedIn = $('chk-robur-keep-signed-in')
+      ? $('chk-robur-keep-signed-in').checked
+      : true;
     let result;
     if (state.pendingMfaChallengeId) {
       btn.textContent = '⏳ Verifierar kod...';
       result = await window.roburDesktop.verifyRoburMfa({
         mfaChallengeId: state.pendingMfaChallengeId,
         code: $('inp-robur-mfa').value.trim(),
+        keepSignedIn,
       });
     } else {
       btn.textContent = '⏳ Loggar in...';
       result = await window.roburDesktop.loginRobur({
         email: $('inp-robur-email').value.trim(),
         password: $('inp-robur-password').value,
+        keepSignedIn,
       });
     }
 
@@ -136,6 +144,7 @@ export async function handleRoburLoginSubmit(e) {
       ...state.settings,
       loggedIn: true,
       email: result.email,
+      rememberedEmail: result.rememberedEmail || result.email,
       autoUpload: result.autoUpload !== false,
       ...(result.athlete || {}),
     };

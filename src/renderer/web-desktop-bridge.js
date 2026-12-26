@@ -150,6 +150,7 @@ export function createWebDesktopBridge({
   let activeWakeLock = null;
   let activeRide = false;
   let bridgeMode = null; // null | 'local-node' | 'browser-only'
+  let volatileSessionAuth = null; // used when keepSignedIn === false
   const sessionExpiredListeners = new Set();
 
   const readJson = (suffix, fallback) => {
@@ -214,14 +215,50 @@ export function createWebDesktopBridge({
     return data;
   };
 
-  const loadLocalAuth = () =>
-    readJson('robur_auth', { apiKey: '', email: '', autoUpload: true });
+  const loadLocalAuth = () => {
+    const stored = readJson('robur_auth', {
+      apiKey: '',
+      email: '',
+      rememberedEmail: '',
+      autoUpload: true,
+    });
+    if (volatileSessionAuth?.apiKey) {
+      return {
+        ...stored,
+        ...volatileSessionAuth,
+        rememberedEmail: stored.rememberedEmail || volatileSessionAuth.email || '',
+      };
+    }
+    return stored;
+  };
 
-  const saveLocalAuth = (patch) => {
-    const cur = loadLocalAuth();
-    const next = { ...cur, ...patch };
-    writeJson('robur_auth', next);
-    return next;
+  const saveLocalAuth = (patch, { persistToken = true } = {}) => {
+    const cur = readJson('robur_auth', {
+      apiKey: '',
+      email: '',
+      rememberedEmail: '',
+      autoUpload: true,
+    });
+    const rememberedEmail =
+      patch.rememberedEmail ?? patch.email ?? cur.rememberedEmail ?? '';
+    if (persistToken) {
+      volatileSessionAuth = null;
+      const next = { ...cur, ...patch, rememberedEmail };
+      writeJson('robur_auth', next);
+      return next;
+    }
+    volatileSessionAuth = {
+      apiKey: patch.apiKey || '',
+      email: patch.email || '',
+      autoUpload: patch.autoUpload !== false,
+    };
+    writeJson('robur_auth', {
+      ...cur,
+      apiKey: '',
+      email: '',
+      rememberedEmail,
+    });
+    return loadLocalAuth();
   };
 
   const getPublicAuthStatus = () => {
@@ -230,6 +267,7 @@ export function createWebDesktopBridge({
     return {
       loggedIn,
       email: loggedIn ? a.email || 'Anslutet konto (API)' : '',
+      rememberedEmail: a.rememberedEmail || a.email || '',
       autoUpload: a.autoUpload !== false,
     };
   };
@@ -299,41 +337,57 @@ export function createWebDesktopBridge({
       return getPublicAuthStatus();
     },
 
-    async loginRobur({ email = '', password = '' } = {}) {
+    async loginRobur({ email = '', password = '', keepSignedIn = true } = {}) {
+      const cleanEmail = String(email || '').trim();
+      if (cleanEmail) {
+        const cur = readJson('robur_auth', {
+          apiKey: '',
+          email: '',
+          rememberedEmail: '',
+          autoUpload: true,
+        });
+        writeJson('robur_auth', { ...cur, rememberedEmail: cleanEmail });
+      }
+
       const remote = await callLocalBridge('/robur/login', {
         method: 'POST',
-        body: { email, password },
+        body: { email: cleanEmail, password, keepSignedIn },
       });
       if (remote) return remote;
 
-      const candidateKey = String(password || '')
+      const rawSecret = String(password || '')
         .trim()
         .replace(/^Bearer\s+/i, '');
-      if (!candidateKey) {
-        throw new Error('Ange din API-nyckel från app.roburformaai.app i fältet Lösenord.');
+      if (!rawSecret) {
+        throw new Error('Fyll i lösenord (eller en hck_-API-nyckel från app.roburformaai.app).');
       }
 
       const currentSettings = await bridge.loadSettings();
-      const client = new RoburFormaClient({
-        apiKey: candidateKey,
-        baseUrl: DEFAULT_BASE_URL,
-        fetchFn,
-      });
+      const persistToken = keepSignedIn !== false;
 
-      try {
-        const statusInfo = await client.checkStatus();
+      const completeWithApiKey = async (apiKey, resolvedEmailHint = '') => {
+        const client = new RoburFormaClient({
+          apiKey,
+          baseUrl: DEFAULT_BASE_URL,
+          fetchFn,
+        });
         const bundle = await client.syncAthleteAndWorkouts({
           days: 14,
           fallbackFtp: currentSettings.ftpWatts,
           fallbackProfile: currentSettings,
         });
-        const resolvedEmail =
-          String(email || statusInfo?.raw?.email || 'RoburformaAI (API)').trim();
-        saveLocalAuth({
-          apiKey: candidateKey,
-          email: resolvedEmail,
-          autoUpload: true,
-        });
+        const resolvedEmail = String(
+          cleanEmail || resolvedEmailHint || 'RoburformaAI (API)'
+        ).trim();
+        saveLocalAuth(
+          {
+            apiKey,
+            email: resolvedEmail,
+            rememberedEmail: resolvedEmail,
+            autoUpload: true,
+          },
+          { persistToken }
+        );
         await bridge.saveSettings({
           ftpWatts: bundle.athlete.ftpWatts,
           weightKg: bundle.athlete.weightKg,
@@ -346,14 +400,90 @@ export function createWebDesktopBridge({
           ...getPublicAuthStatus(),
           athlete: bundle.athlete,
         };
-      } catch (err) {
+      };
+
+      const throwFriendlyCorsOrNetError = (err) => {
         const msg = String(err?.message || '');
-        if (/Failed to fetch|NetworkError|CORS/i.test(msg)) {
+        const causeName = String(err?.cause?.name || err?.name || '');
+        const isOffline =
+          typeof globalThis.navigator !== 'undefined' &&
+          globalThis.navigator?.onLine === false;
+        if (
+          !isOffline &&
+          (causeName === 'TypeError' ||
+            /Failed to fetch|NetworkError|CORS|Kunde inte nå RoburformaAI/i.test(msg))
+        ) {
           throw new Error(
-            'Webbläsarläget (PWA) kräver antingen en extern API-nyckel från app.roburformaai.app (klistra in i lösenordsfältet) eller den lokala signerade bryggan / Microsoft Store-appen.'
+            'Direkt webbläsarinloggning från github.io blockeras just nu av CORS-skyddet på app.roburformaai.app. Använd Microsoft Store-appen / Starta-RoburTrainer-Webb.cmd (sparas automatiskt i 365 dagar), eller tillåt https://anderssjoeberg75.github.io i ALLOWED_ORIGINS på RoburformaAI-servern.'
           );
         }
         throw err;
+      };
+
+      // Path A: Direct External API Key (`hck_...` or explicit token)
+      const looksLikeApiKey =
+        rawSecret.startsWith('hck_') || rawSecret.startsWith('rf_');
+      if (looksLikeApiKey) {
+        try {
+          const client = new RoburFormaClient({
+            apiKey: rawSecret,
+            baseUrl: DEFAULT_BASE_URL,
+            fetchFn,
+          });
+          const statusInfo = await client.checkStatus();
+          return await completeWithApiKey(rawSecret, statusInfo?.raw?.email);
+        } catch (err) {
+          throwFriendlyCorsOrNetError(err);
+        }
+      }
+
+      // Path B: Email + password token exchange (`POST /api/v1/external/token`)
+      try {
+        const tokenRes = await fetchFn(`${DEFAULT_BASE_URL}/token`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Accept: 'application/json',
+          },
+          body: JSON.stringify({
+            email: cleanEmail,
+            password,
+            name: 'RoburTrainer PWA (Auto-inloggning)',
+            scopes: ['read', 'write'],
+            expires_in_days: 365,
+          }),
+        });
+
+        const tokenData = await tokenRes.json().catch(() => ({}));
+        if (tokenRes.ok && tokenData?.status === 'mfa_required') {
+          return {
+            status: 'mfa_required',
+            mfaChallengeId: tokenData.mfa_challenge_id,
+            email: cleanEmail,
+          };
+        }
+        if (tokenRes.ok && tokenData?.api_key) {
+          return await completeWithApiKey(
+            String(tokenData.api_key),
+            tokenData.email || cleanEmail
+          );
+        }
+        if (tokenRes.status === 404 || tokenRes.status === 405) {
+          // Fallback if user entered a non-prefixed API key in password box
+          const client = new RoburFormaClient({
+            apiKey: rawSecret,
+            baseUrl: DEFAULT_BASE_URL,
+            fetchFn,
+          });
+          const statusInfo = await client.checkStatus();
+          return await completeWithApiKey(rawSecret, statusInfo?.raw?.email);
+        }
+        throw new Error(
+          tokenData?.detail ||
+            'Inloggningen misslyckades. Kontrollera e-postadress och lösenord.'
+        );
+      } catch (err) {
+        throwFriendlyCorsOrNetError(err);
       }
     },
 
@@ -363,7 +493,59 @@ export function createWebDesktopBridge({
         body: payload,
       });
       if (remote) return remote;
-      throw new Error('2FA-webbinloggning kräver Microsoft Store-appen eller lokal brygga.');
+
+      const res = await fetchFn(`${DEFAULT_BASE_URL}/token/mfa`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+        },
+        body: JSON.stringify({
+          mfa_challenge_id: payload.mfaChallengeId,
+          code: payload.code,
+          name: 'RoburTrainer PWA (Auto-inloggning)',
+          scopes: ['read', 'write'],
+          expires_in_days: 365,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data?.api_key) {
+        throw new Error(data?.detail || 'Fel tvåfaktorskod. Försök igen.');
+      }
+
+      const currentSettings = await bridge.loadSettings();
+      const client = new RoburFormaClient({
+        apiKey: String(data.api_key),
+        baseUrl: DEFAULT_BASE_URL,
+        fetchFn,
+      });
+      const bundle = await client.syncAthleteAndWorkouts({
+        days: 14,
+        fallbackFtp: currentSettings.ftpWatts,
+        fallbackProfile: currentSettings,
+      });
+      const resolvedEmail = String(data.email || getPublicAuthStatus().rememberedEmail || 'RoburformaAI');
+      saveLocalAuth(
+        {
+          apiKey: String(data.api_key),
+          email: resolvedEmail,
+          rememberedEmail: resolvedEmail,
+          autoUpload: true,
+        },
+        { persistToken: payload.keepSignedIn !== false }
+      );
+      await bridge.saveSettings({
+        ftpWatts: bundle.athlete.ftpWatts,
+        weightKg: bundle.athlete.weightKg,
+        maxHr: bundle.athlete.maxHr,
+        restingHr: bundle.athlete.restingHr,
+        customHrZones: bundle.hasRemoteHrZones ? bundle.hrZones : null,
+      });
+      return {
+        status: 'authenticated',
+        ...getPublicAuthStatus(),
+        athlete: bundle.athlete,
+      };
     },
 
     async openRoburWebLogin() {
@@ -386,7 +568,14 @@ export function createWebDesktopBridge({
     async logoutRobur() {
       const remote = await callLocalBridge('/robur/logout', { method: 'POST', body: {} });
       if (remote) return remote;
-      removeKey('robur_auth');
+      const cur = loadLocalAuth();
+      volatileSessionAuth = null;
+      writeJson('robur_auth', {
+        apiKey: '',
+        email: '',
+        rememberedEmail: cur.rememberedEmail || cur.email || '',
+        autoUpload: true,
+      });
       await bridge.saveSettings({ customHrZones: null });
       return getPublicAuthStatus();
     },

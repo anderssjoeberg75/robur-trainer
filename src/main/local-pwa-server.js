@@ -98,7 +98,8 @@ export async function createLocalPwaServer({
     const loggedIn = Boolean(rs.sessionCookie || s.apiKey);
     return {
       loggedIn,
-      email: rs.email || (s.apiKey ? 'Anslutet konto' : ''),
+      email: loggedIn ? rs.email || (s.apiKey ? 'Anslutet konto' : '') : '',
+      rememberedEmail: rs.email || '',
       autoUpload: rs.autoUpload !== false,
     };
   };
@@ -237,7 +238,7 @@ export async function createLocalPwaServer({
         }
 
         if (pathname === '/api/bridge/robur/login' && req.method === 'POST') {
-          const { email, password } = await readJsonBody(req);
+          const { email, password, keepSignedIn = true } = await readJsonBody(req);
           const s = storage.loadSettings();
           const loginRes = await roburAuth.login({
             email,
@@ -249,13 +250,20 @@ export async function createLocalPwaServer({
             sendJson(res, 200, loginRes);
             return;
           }
+          let persistentApiKey = '';
+          if (keepSignedIn !== false) {
+            const minted = await roburAuth.mintPersistentApiKey({
+              currentPassword: password,
+            });
+            persistentApiKey = minted?.apiKey || '';
+          }
           storage.saveRoburSession({
             email: loginRes.email,
             sessionCookie: loginRes.sessionCookie,
           });
           storage.saveSettings({
             ...sanitizeSettingsPatch(loginRes.athlete, s),
-            apiKey: '',
+            apiKey: persistentApiKey,
           });
           sendJson(res, 200, {
             status: 'authenticated',
@@ -298,8 +306,12 @@ export async function createLocalPwaServer({
         }
 
         if (pathname === '/api/bridge/robur/logout' && req.method === 'POST') {
+          const prevEmail = storage.loadRoburSession().email || '';
           await roburAuth.logout();
           storage.clearRoburSession();
+          if (prevEmail) {
+            storage.saveRoburSession({ email: prevEmail, sessionCookie: '' });
+          }
           storage.saveSettings({ apiKey: '', customHrZones: null });
           sendJson(res, 200, getPublicRoburAuthStatus());
           return;

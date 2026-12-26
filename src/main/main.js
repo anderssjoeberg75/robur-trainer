@@ -32,6 +32,7 @@ import {
 import {
   RoburAuthService,
   sanitizeSessionCookie,
+  shouldNotifySessionExpired,
 } from '../core/robur-auth-service.js';
 import {
   STRAVA_PARTITION,
@@ -61,6 +62,7 @@ let pendingBleCallback = null;
 let roburAuth = null;
 let stravaSession = null;
 let keepAliveTimer = null;
+let pendingMfaLoginContext = null;
 let isRideActive = false;
 let activeUploads = 0;
 let isClosingConfirmed = false;
@@ -263,7 +265,10 @@ function startRoburKeepAlive() {
       const state = await roburAuth.pingSession();
       if (state === 'expired') {
         storage.saveRoburSession({ sessionCookie: '' });
-        notifyRendererRoburExpired();
+        const hasPersistentApiKey = Boolean(storage.loadSettings().apiKey);
+        if (shouldNotifySessionExpired({ hasPersistentApiKey })) {
+          notifyRendererRoburExpired();
+        }
       }
     }
   }, 45000);
@@ -339,7 +344,8 @@ function getPublicRoburAuthStatus() {
   const loggedIn = Boolean(rs.sessionCookie || s.apiKey);
   return {
     loggedIn,
-    email: rs.email || (s.apiKey ? 'Anslutet konto' : ''),
+    email: loggedIn ? rs.email || (s.apiKey ? 'Anslutet konto' : '') : '',
+    rememberedEmail: rs.email || '',
     autoUpload: rs.autoUpload !== false,
   };
 }
@@ -547,8 +553,41 @@ function registerIpcHandlers() {
   /* ---------- RoburformaAI Simple Email/Password (+ 2FA) Login ---------- */
   handleTrusted('robur:auth-status', () => getPublicRoburAuthStatus());
 
-  handleTrusted('robur:login', async (_evt, { email, password } = {}) => {
+  handleTrusted('robur:login', async (_evt, { email, password, keepSignedIn = true } = {}) => {
     const s = storage.loadSettings();
+    pendingMfaLoginContext = null;
+
+    // Support direct hck_ API key paste in password field as well
+    const trimmedSecret = String(password || '').trim();
+    if (trimmedSecret.startsWith('hck_')) {
+      const directClient = new RoburFormaClient({
+        apiKey: trimmedSecret,
+        baseUrl: safeBaseUrl(s.baseUrl),
+      });
+      await directClient.checkStatus();
+      const bundle = await directClient.syncAthleteAndWorkouts({
+        days: 14,
+        fallbackFtp: s.ftpWatts,
+        fallbackProfile: s,
+      });
+      const resolvedEmail = String(email || 'RoburformaAI (API)').trim();
+      storage.saveRoburSession({
+        email: resolvedEmail,
+        sessionCookie: '',
+      });
+      storage.saveSettings({
+        ...sanitizeSettingsPatch(bundle.athlete, s),
+        apiKey: keepSignedIn !== false ? trimmedSecret : '',
+      });
+      return {
+        status: 'authenticated',
+        ...getPublicRoburAuthStatus(),
+        email: resolvedEmail,
+        loggedIn: true,
+        athlete: bundle.athlete,
+      };
+    }
+
     const res = await roburAuth.login({
       email,
       password,
@@ -557,17 +596,30 @@ function registerIpcHandlers() {
     });
 
     if (res.status === 'mfa_required') {
+      pendingMfaLoginContext = {
+        mfaChallengeId: res.mfaChallengeId,
+        password,
+        keepSignedIn: keepSignedIn !== false,
+        expiresAt: Date.now() + 5 * 60_000,
+      };
       return res;
+    }
+
+    let persistentApiKey = '';
+    if (keepSignedIn !== false) {
+      const minted = await roburAuth.mintPersistentApiKey({
+        currentPassword: password,
+      });
+      persistentApiKey = minted?.apiKey || '';
     }
 
     storage.saveRoburSession({
       email: res.email,
       sessionCookie: res.sessionCookie,
     });
-    // Clear any legacy v1 API key so two accounts never mix (#43)
     storage.saveSettings({
       ...sanitizeSettingsPatch(res.athlete, s),
-      apiKey: '',
+      apiKey: persistentApiKey,
     });
     startRoburKeepAlive();
 
@@ -578,8 +630,16 @@ function registerIpcHandlers() {
     };
   });
 
-  handleTrusted('robur:verify-mfa', async (_evt, { mfaChallengeId, code } = {}) => {
+  handleTrusted('robur:verify-mfa', async (_evt, { mfaChallengeId, code, keepSignedIn = true } = {}) => {
     const s = storage.loadSettings();
+    const ctx =
+      pendingMfaLoginContext &&
+      pendingMfaLoginContext.mfaChallengeId === mfaChallengeId &&
+      pendingMfaLoginContext.expiresAt > Date.now()
+        ? pendingMfaLoginContext
+        : null;
+    pendingMfaLoginContext = null;
+
     const res = await roburAuth.verifyMfa({
       mfaChallengeId,
       code,
@@ -587,13 +647,22 @@ function registerIpcHandlers() {
       fallbackProfile: s,
     });
 
+    let persistentApiKey = '';
+    if (keepSignedIn !== false && ctx?.keepSignedIn !== false && ctx?.password) {
+      const minted = await roburAuth.mintPersistentApiKey({
+        currentPassword: ctx.password,
+        mfaCode: code,
+      });
+      persistentApiKey = minted?.apiKey || '';
+    }
+
     storage.saveRoburSession({
       email: res.email,
       sessionCookie: res.sessionCookie,
     });
     storage.saveSettings({
       ...sanitizeSettingsPatch(res.athlete, s),
-      apiKey: '',
+      apiKey: persistentApiKey,
     });
     startRoburKeepAlive();
 
@@ -613,8 +682,13 @@ function registerIpcHandlers() {
 
   handleTrusted('robur:logout', async () => {
     stopRoburKeepAlive();
+    pendingMfaLoginContext = null;
+    const prevEmail = storage.loadRoburSession().email || '';
     await roburAuth.logout();
     storage.clearRoburSession();
+    if (prevEmail) {
+      storage.saveRoburSession({ email: prevEmail, sessionCookie: '' });
+    }
     // Explicitly pass apiKey: '' and customHrZones: null (#43, #47)
     storage.saveSettings({ apiKey: '', customHrZones: null });
     try {

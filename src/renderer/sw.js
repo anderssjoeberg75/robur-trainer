@@ -1,4 +1,4 @@
-const CACHE_NAME = 'robur-trainer-shell-v1.5.2';
+const CACHE_NAME = 'robur-trainer-shell-v1.5.3';
 
 const APP_SHELL_ASSETS = [
   './',
